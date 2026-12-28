@@ -255,6 +255,8 @@ async function warmCaches() {
 
 app.listen(PORT, HOST, () => {
   console.log(`IPO Analytics India listening at http://localhost:${PORT}`);
-  setTimeout(warmCaches, 150);
-  setInterval(warmCaches, 3 * 60 * 1000).unref();
+  if (!process.env.K_SERVICE) {
+    setTimeout(warmCaches, 150);
+    setInterval(warmCaches, 3 * 60 * 1000).unref();
+  }
 });

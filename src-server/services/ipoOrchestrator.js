@@ -118,11 +118,25 @@ function computeRetailPctFromNse(bidding) {
 }
 
 export async function getMergedIpoList() {
-  const { value } = await cachedFetchText('orchestrator:merged-list', 2 * 60 * 1000, async () => {
-    const [nseFeed, igList] = await Promise.all([
-      fetchNseMarketFeed().catch(() => ({ current: [], upcoming: [], past: [], fetchedAt: new Date().toISOString() })),
-      fetchInvestorGainLiveList().catch(() => []),
-    ]);
+  const { value } = await cachedFetchText(
+    'orchestrator:merged-list',
+    2 * 60 * 1000,
+    async () => {
+      const fetchIgWithRetry = async () => {
+        try {
+          const first = await fetchInvestorGainLiveList();
+          if (first?.length) return first;
+        } catch {
+          // retry once after short pause
+        }
+        await new Promise((r) => setTimeout(r, 350));
+        return fetchInvestorGainLiveList().catch(() => []);
+      };
+
+      const [nseFeed, igList] = await Promise.all([
+        fetchNseMarketFeed().catch(() => ({ current: [], upcoming: [], past: [], fetchedAt: new Date().toISOString() })),
+        fetchIgWithRetry(),
+      ]);
 
     const mergedMap = new Map();
 
@@ -316,7 +330,9 @@ export async function getMergedIpoList() {
       cachedSnapshotCount: storedSnapshots.length,
       fetchedAt: new Date().toISOString(),
     };
-  });
+  },
+  (val) => Boolean(val?.ipos?.some((i) => Boolean(i.igDetailUrl)))
+  );
 
   return value;
 }

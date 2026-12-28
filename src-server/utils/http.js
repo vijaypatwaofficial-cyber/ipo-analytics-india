@@ -22,7 +22,7 @@ export async function fetchWithTimeout(url, options = {}, timeoutMs = 9000) {
   }
 }
 
-export async function cachedFetchText(key, ttlMs, fn) {
+export async function cachedFetchText(key, ttlMs, fn, shouldCache = null) {
   const now = Date.now();
   const hit = cache.get(key);
   if (hit && hit.expiresAt > now) {
@@ -34,7 +34,8 @@ export async function cachedFetchText(key, ttlMs, fn) {
   }
   const promise = (async () => {
     const val = await fn();
-    cache.set(key, { value: val, expiresAt: Date.now() + ttlMs });
+    const effectiveTtl = shouldCache && !shouldCache(val) ? Math.min(ttlMs, 5000) : ttlMs;
+    cache.set(key, { value: val, expiresAt: Date.now() + effectiveTtl });
     return val;
   })();
   cache.set(key, { promise, expiresAt: hit ? hit.expiresAt : 0 });
