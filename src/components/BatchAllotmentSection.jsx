@@ -156,7 +156,7 @@ export default function BatchAllotmentSection({ user, watchlist, watchlistError,
             <h2 style={{ margin: '0 0 4px', fontFamily: 'var(--font-display)', fontSize: 19, display: 'flex', alignItems: 'center', gap: 8 }}>
               <Users size={18} /> Unlimited Saved PAN Watchlist ({watchlist.length} Saved)
             </h2>
-            <p style={{ margin: 0, fontSize: 13.5, color: '#475569' }}>
+            <p style={{ margin: 0, fontSize: 13.5, color: 'var(--ink-secondary)' }}>
               Add as many PAN cards as you want (4, 10, 50+). Stored securely under your Google account so you never re-enter them.
             </p>
           </div>
@@ -181,7 +181,7 @@ export default function BatchAllotmentSection({ user, watchlist, watchlistError,
           <div className="alert alert-info" style={{ marginBottom: 14 }}>
             <div>
               Embedded preview frames can block Google Sign-In popups.{' '}
-              <a href={standaloneUrl} target="_blank" rel="noopener noreferrer" style={{ fontWeight: 700, color: '#1d4ed8' }}>
+              <a href={standaloneUrl} target="_blank" rel="noopener noreferrer" style={{ fontWeight: 700, color: 'var(--brand)' }}>
                 Open in Browser to Sign In
               </a>
             </div>
@@ -228,7 +228,7 @@ export default function BatchAllotmentSection({ user, watchlist, watchlistError,
                 <div className="mono" style={{ fontWeight: 700, fontSize: 14 }}>
                   {entry.panNumber}
                 </div>
-                <div style={{ fontSize: 12, color: '#64748b' }}>
+                <div style={{ fontSize: 12, color: 'var(--ink-muted)' }}>
                   {entry.label} · {entry.applicantCategory}
                 </div>
               </div>
@@ -247,13 +247,13 @@ export default function BatchAllotmentSection({ user, watchlist, watchlistError,
                   title="Delete PAN"
                   onClick={() => removePanFromWatchlist(entry.id)}
                 >
-                  <Trash2 size={12} color="#b91c1c" />
+                  <Trash2 size={12} color="var(--red)" />
                 </button>
               </div>
             </div>
           ))}
           {!watchlist.length && (
-            <div style={{ color: '#64748b', fontSize: 13.5, gridColumn: '1 / -1' }}>
+            <div style={{ color: 'var(--ink-muted)', fontSize: 13.5, gridColumn: '1 / -1' }}>
               {user
                 ? 'No PAN cards saved yet. Add your 4+ PAN cards above once and check any IPO in one click.'
                 : 'Sign in with Google or add your first PAN above to begin building your unlimited allotment watchlist.'}
@@ -265,9 +265,9 @@ export default function BatchAllotmentSection({ user, watchlist, watchlistError,
       {/* Parallel Batch Allotment Runner */}
       <div className="surface surface-pad">
         <h2 style={{ margin: '0 0 6px', fontFamily: 'var(--font-display)', fontSize: 19, display: 'flex', alignItems: 'center', gap: 8 }}>
-          <Zap size={18} color="#1d4ed8" /> Parallel Batch Allotment Checker (&lt; 2 Seconds)
+          <Zap size={18} color="var(--brand)" /> Parallel Batch Allotment Checker (&lt; 2 Seconds)
         </h2>
-        <p style={{ margin: '0 0 14px', fontSize: 13.5, color: '#475569' }}>
+        <p style={{ margin: '0 0 14px', fontSize: 13.5, color: 'var(--ink-secondary)' }}>
           Select the company below and run all saved PANs simultaneously. Estimated profit is calculated automatically from the live Top-10 Post-Dec-23 GMP consensus when allotted.
         </p>
 
@@ -287,12 +287,23 @@ export default function BatchAllotmentSection({ user, watchlist, watchlistError,
                 ))}
               </optgroup>
             )}
-            <optgroup label="Other Tracked Open / Recent IPOs">
-              {(registrarData.ipoDirectory || ipos).map((i) => (
-                <option key={`IPO:${i.symbol}`} value={`IPO:${i.symbol}`}>
-                  {i.companyName} ({i.status})
-                </option>
-              ))}
+            <optgroup label="Mainboard IPOs">
+              {(registrarData.ipoDirectory || ipos)
+                .filter((i) => i.board !== 'SME')
+                .map((i) => (
+                  <option key={`IPO:${i.symbol}`} value={`IPO:${i.symbol}`}>
+                    {i.companyName} — Mainboard ({i.status})
+                  </option>
+                ))}
+            </optgroup>
+            <optgroup label="SME IPOs">
+              {(registrarData.ipoDirectory || ipos)
+                .filter((i) => i.board === 'SME')
+                .map((i) => (
+                  <option key={`IPO:${i.symbol}`} value={`IPO:${i.symbol}`}>
+                    {i.companyName} — SME ({i.status})
+                  </option>
+                ))}
             </optgroup>
           </select>
           <button
@@ -313,14 +324,14 @@ export default function BatchAllotmentSection({ user, watchlist, watchlistError,
             <div className="kpi-strip" style={{ marginBottom: 14 }}>
               <div className="kpi-box">
                 <div className="kpi-label">Execution Time</div>
-                <div className="kpi-value mono" style={{ color: '#1d4ed8' }}>
+                <div className="kpi-value mono" style={{ color: 'var(--brand)' }}>
                   {batchResult.latencyMs} ms
                 </div>
                 <div className="kpi-meta">{batchResult.registrarName}</div>
               </div>
               <div className="kpi-box">
                 <div className="kpi-label">Allotted PANs</div>
-                <div className="kpi-value mono" style={{ color: '#15803d' }}>
+                <div className="kpi-value mono" style={{ color: 'var(--green)' }}>
                   {batchResult.allottedCount} / {batchResult.totalChecked}
                 </div>
                 <div className="kpi-meta">
@@ -329,7 +340,7 @@ export default function BatchAllotmentSection({ user, watchlist, watchlistError,
               </div>
               <div className="kpi-box">
                 <div className="kpi-label">Total Est. Profit</div>
-                <div className="kpi-value mono" style={{ color: '#15803d' }}>
+                <div className="kpi-value mono" style={{ color: 'var(--green)' }}>
                   ₹{(batchResult.totalEstimatedProfitInr || 0).toLocaleString('en-IN')}
                 </div>
                 <div className="kpi-meta">Avg GMP: ₹{batchResult.avgGmpInr || 0}/sh</div>

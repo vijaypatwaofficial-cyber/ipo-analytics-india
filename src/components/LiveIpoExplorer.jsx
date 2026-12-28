@@ -1,21 +1,32 @@
 import React, { useMemo, useState } from 'react';
-import { ArrowUpDown, ExternalLink, RefreshCw, TrendingUp } from 'lucide-react';
+import { ArrowUpDown, ExternalLink, FileText, RefreshCw, TrendingUp } from 'lucide-react';
 
 function renderFires(count = 0) {
-  if (!count) return <span style={{ color: '#94a3b8' }}>—</span>;
+  if (!count) return <span style={{ color: 'var(--ink-muted)' }}>—</span>;
   return <span title={`InvestorGain Live Rating: ${count}/5`}>{'🔥'.repeat(Math.min(5, count))}</span>;
 }
 
-export default function LiveIpoExplorer({ ipos, loading, onRefresh, onInspectIpo, selectedIpoDetail, detailLoading, onCloseDetail }) {
+export default function LiveIpoExplorer({
+  ipos,
+  loading,
+  onRefresh,
+  onInspectIpo,
+  selectedIpoDetail,
+  detailLoading,
+  onCloseDetail,
+}) {
   const [filterStatus, setFilterStatus] = useState('All');
+  const [filterBoard, setFilterBoard] = useState('All');
   const [search, setSearch] = useState('');
   const [sortBy, setSortBy] = useState('status');
   const [sortDir, setSortDir] = useState('asc');
+  const [drhpVerifyState, setDrhpVerifyState] = useState({ loading: false, data: null, error: '' });
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     const list = ipos.filter((item) => {
       if (filterStatus !== 'All' && item.status !== filterStatus) return false;
+      if (filterBoard !== 'All' && item.board !== filterBoard) return false;
       if (q && !item.companyName.toLowerCase().includes(q) && !item.symbol.toLowerCase().includes(q)) return false;
       return true;
     });
@@ -27,35 +38,76 @@ export default function LiveIpoExplorer({ ipos, loading, onRefresh, onInspectIpo
       else if (sortBy === 'rating') cmp = (a.fireRating || 0) - (b.fireRating || 0);
       else if (sortBy === 'gmp') cmp = (a.avgGmpInr || 0) - (b.avgGmpInr || 0);
       else if (sortBy === 'sub') cmp = (a.consolidatedSubTimes || 0) - (b.consolidatedSubTimes || 0);
+      else if (sortBy === 'retail') cmp = (a.retailQuotaPct || 0) - (b.retailQuotaPct || 0);
       else cmp = (rank[a.status] ?? 9) - (rank[b.status] ?? 9);
       return sortDir === 'asc' ? cmp : -cmp;
     });
     return list;
-  }, [ipos, filterStatus, search, sortBy, sortDir]);
+  }, [ipos, filterStatus, filterBoard, search, sortBy, sortDir]);
 
   const toggleSort = (col) => {
     if (sortBy === col) setSortDir((d) => (d === 'asc' ? 'desc' : 'asc'));
     else {
       setSortBy(col);
-      setSortDir(col === 'rating' || col === 'gmp' || col === 'sub' ? 'desc' : 'asc');
+      setSortDir(col === 'rating' || col === 'gmp' || col === 'sub' || col === 'retail' ? 'desc' : 'asc');
     }
   };
+
+  const handleInspect = (ipo) => {
+    setDrhpVerifyState({ loading: false, data: null, error: '' });
+    onInspectIpo(ipo);
+  };
+
+  const verifySebiPdf = async (symbol, series) => {
+    setDrhpVerifyState({ loading: true, data: null, error: '' });
+    try {
+      const res = await fetch(
+        `/api/v1/ipos/${encodeURIComponent(symbol)}/drhp-verify?series=${encodeURIComponent(series || 'EQ')}`
+      );
+      const json = await res.json();
+      if (!json.ok) throw new Error(json.error || 'Verification failed');
+      setDrhpVerifyState({ loading: false, data: json.data, error: '' });
+    } catch (err) {
+      setDrhpVerifyState({ loading: false, data: null, error: err.message });
+    }
+  };
+
+  const mainboardCount = ipos.filter((i) => i.board === 'Mainboard').length;
+  const smeCount = ipos.filter((i) => i.board === 'SME').length;
 
   return (
     <div>
       <div className="surface">
         <div className="filter-bar">
-          <div className="chip-row">
-            {['All', 'Open', 'Upcoming', 'Closed'].map((st) => (
-              <button
-                key={st}
-                type="button"
-                className={`chip ${filterStatus === st ? 'active' : ''}`}
-                onClick={() => setFilterStatus(st)}
-              >
-                {st} ({st === 'All' ? ipos.length : ipos.filter((i) => i.status === st).length})
-              </button>
-            ))}
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, alignItems: 'center' }}>
+            <div className="chip-row">
+              {[
+                { key: 'All', label: `All IPOs (${ipos.length})` },
+                { key: 'Mainboard', label: `Mainboard IPO (${mainboardCount})` },
+                { key: 'SME', label: `SME IPO (${smeCount})` },
+              ].map((b) => (
+                <button
+                  key={b.key}
+                  type="button"
+                  className={`chip ${filterBoard === b.key ? 'active' : ''}`}
+                  onClick={() => setFilterBoard(b.key)}
+                >
+                  {b.label}
+                </button>
+              ))}
+            </div>
+            <div className="chip-row">
+              {['All', 'Open', 'Upcoming', 'Closed'].map((st) => (
+                <button
+                  key={st}
+                  type="button"
+                  className={`chip ${filterStatus === st ? 'active' : ''}`}
+                  onClick={() => setFilterStatus(st)}
+                >
+                  {st} ({st === 'All' ? ipos.length : ipos.filter((i) => i.status === st).length})
+                </button>
+              ))}
+            </div>
           </div>
           <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
             <input
@@ -76,23 +128,53 @@ export default function LiveIpoExplorer({ ipos, loading, onRefresh, onInspectIpo
             <thead>
               <tr>
                 <th>
-                  <button type="button" className="btn-sm" style={{ border: 'none', background: 'none', fontWeight: 700, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 4 }} onClick={() => toggleSort('name')}>
+                  <button
+                    type="button"
+                    className="btn-sm"
+                    style={{ border: 'none', background: 'none', color: 'inherit', fontWeight: 700, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 4 }}
+                    onClick={() => toggleSort('name')}
+                  >
                     NAME <ArrowUpDown size={12} />
                   </button>
                 </th>
                 <th>
-                  <button type="button" className="btn-sm" style={{ border: 'none', background: 'none', fontWeight: 700, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 4 }} onClick={() => toggleSort('rating')}>
+                  <button
+                    type="button"
+                    className="btn-sm"
+                    style={{ border: 'none', background: 'none', color: 'inherit', fontWeight: 700, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 4 }}
+                    onClick={() => toggleSort('rating')}
+                  >
                     🔥 RATING <ArrowUpDown size={12} />
                   </button>
                 </th>
                 <th>
-                  <button type="button" className="btn-sm" style={{ border: 'none', background: 'none', fontWeight: 700, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 4 }} onClick={() => toggleSort('sub')}>
+                  <button
+                    type="button"
+                    className="btn-sm"
+                    style={{ border: 'none', background: 'none', color: 'inherit', fontWeight: 700, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 4 }}
+                    onClick={() => toggleSort('retail')}
+                  >
+                    RETAIL QUOTA <ArrowUpDown size={12} />
+                  </button>
+                </th>
+                <th>
+                  <button
+                    type="button"
+                    className="btn-sm"
+                    style={{ border: 'none', background: 'none', color: 'inherit', fontWeight: 700, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 4 }}
+                    onClick={() => toggleSort('sub')}
+                  >
                     SUB (CONS.) <ArrowUpDown size={12} />
                   </button>
                 </th>
                 <th>PRICE BAND</th>
                 <th>
-                  <button type="button" className="btn-sm" style={{ border: 'none', background: 'none', fontWeight: 700, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 4 }} onClick={() => toggleSort('gmp')}>
+                  <button
+                    type="button"
+                    className="btn-sm"
+                    style={{ border: 'none', background: 'none', color: 'inherit', fontWeight: 700, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 4 }}
+                    onClick={() => toggleSort('gmp')}
+                  >
                     GMP (POST-DEC 23) <ArrowUpDown size={12} />
                   </button>
                 </th>
@@ -112,7 +194,7 @@ export default function LiveIpoExplorer({ ipos, loading, onRefresh, onInspectIpo
                   <tr key={ipo.symbol} className={rowClass}>
                     <td>
                       <div className="badge-row">
-                        <button type="button" className="ipo-link" onClick={() => onInspectIpo(ipo)}>
+                        <button type="button" className="ipo-link" onClick={() => handleInspect(ipo)}>
                           {ipo.companyName}
                         </button>
                         <span className="pill-board">{ipo.board === 'SME' ? 'SME' : 'IPO'}</span>
@@ -121,11 +203,29 @@ export default function LiveIpoExplorer({ ipos, loading, onRefresh, onInspectIpo
                         </span>
                         {ipo.isAllotted && <span className="pill-allotted">ALLOTTED</span>}
                       </div>
-                      <div className="mono" style={{ fontSize: 11.5, color: '#64748b', marginTop: 2 }}>
+                      <div className="mono" style={{ fontSize: 11.5, color: 'var(--ink-muted)', marginTop: 2 }}>
                         {ipo.symbol} {ipo.ipoSizeText ? `· ${ipo.ipoSizeText}` : ''}
                       </div>
                     </td>
                     <td>{renderFires(ipo.fireRating)}</td>
+                    <td className="mono">
+                      {ipo.retailQuotaPct !== null && ipo.retailQuotaPct !== undefined ? (
+                        <div>
+                          <span className={`badge ${ipo.retailQuotaPct >= 30 ? 'badge-green' : 'badge-amber'}`}>
+                            {ipo.retailQuotaPct}% Retail
+                          </span>
+                          <div style={{ fontSize: 11, color: 'var(--ink-muted)', marginTop: 2 }}>
+                            {ipo.retailQuotaPct >= 30 && ipo.retailQuotaPct <= 40
+                              ? 'Reg 6(1)'
+                              : ipo.retailQuotaPct <= 12
+                              ? 'Reg 6(2)'
+                              : 'DRHP Split'}
+                          </div>
+                        </div>
+                      ) : (
+                        <span style={{ color: 'var(--ink-muted)' }}>Inspect</span>
+                      )}
+                    </td>
                     <td className="mono" style={{ fontWeight: 600 }}>
                       {ipo.consolidatedSubTimes !== null && ipo.consolidatedSubTimes !== undefined
                         ? `${Number(ipo.consolidatedSubTimes).toFixed(2)}x`
@@ -141,26 +241,26 @@ export default function LiveIpoExplorer({ ipos, loading, onRefresh, onInspectIpo
                     <td className="mono">
                       {ipo.gmpSourceCount > 0 ? (
                         <div>
-                          <strong style={{ color: ipo.avgGmpInr > 0 ? '#15803d' : '#475569' }}>
+                          <strong style={{ color: ipo.avgGmpInr > 0 ? 'var(--green)' : 'var(--ink-secondary)' }}>
                             ₹{ipo.avgGmpInr}
                           </strong>{' '}
-                          <span style={{ fontSize: 12, color: '#64748b' }}>
+                          <span style={{ fontSize: 12, color: 'var(--ink-muted)' }}>
                             ({ipo.estimatedGainPct >= 0 ? '+' : ''}
                             {ipo.estimatedGainPct}%)
                           </span>
-                          <div style={{ fontSize: 11, color: '#64748b' }}>
+                          <div style={{ fontSize: 11, color: 'var(--ink-muted)' }}>
                             {ipo.gmpSourceCount} live portals
                           </div>
                         </div>
                       ) : (
-                        <span style={{ color: '#94a3b8' }}>No quote</span>
+                        <span style={{ color: 'var(--ink-muted)' }}>No quote</span>
                       )}
                     </td>
                     <td className="mono" style={{ fontWeight: 600 }}>
                       {ipo.estimatedProfitPerLot !== null && ipo.estimatedProfitPerLot !== undefined && ipo.lotSize ? (
-                        <span style={{ color: ipo.estimatedProfitPerLot > 0 ? '#15803d' : '#475569' }}>
+                        <span style={{ color: ipo.estimatedProfitPerLot > 0 ? 'var(--green)' : 'var(--ink-secondary)' }}>
                           ₹{ipo.estimatedProfitPerLot.toLocaleString('en-IN')}
-                          <div style={{ fontSize: 11, fontWeight: 400, color: '#64748b' }}>
+                          <div style={{ fontSize: 11, fontWeight: 400, color: 'var(--ink-muted)' }}>
                             {ipo.lotSize} shares/lot
                           </div>
                         </span>
@@ -172,8 +272,8 @@ export default function LiveIpoExplorer({ ipos, loading, onRefresh, onInspectIpo
                       {ipo.openDate || 'TBA'} → {ipo.closeDate || 'TBA'}
                     </td>
                     <td>
-                      <button type="button" className="btn btn-sm btn-primary" onClick={() => onInspectIpo(ipo)}>
-                        <TrendingUp size={13} /> Inspect NSE Bids
+                      <button type="button" className="btn btn-sm btn-primary" onClick={() => handleInspect(ipo)}>
+                        <TrendingUp size={13} /> Inspect Bids
                       </button>
                     </td>
                   </tr>
@@ -181,7 +281,7 @@ export default function LiveIpoExplorer({ ipos, loading, onRefresh, onInspectIpo
               })}
               {!filtered.length && (
                 <tr>
-                  <td colSpan={8} style={{ textAlign: 'center', padding: 32, color: '#64748b' }}>
+                  <td colSpan={9} style={{ textAlign: 'center', padding: 32, color: 'var(--ink-muted)' }}>
                     {loading ? 'Fetching live NSE & InvestorGain IPO feed...' : 'No IPOs match the current filter.'}
                   </td>
                 </tr>
@@ -191,18 +291,18 @@ export default function LiveIpoExplorer({ ipos, loading, onRefresh, onInspectIpo
         </div>
       </div>
 
-      {/* Live NSE Consolidated Bidding & Deep Analytics Drawer */}
+      {/* Live / Past Consolidated Bidding & DRHP Quota Drawer */}
       {(selectedIpoDetail || detailLoading) && (
         <div className="drawer-backdrop" onClick={onCloseDetail}>
           <div className="drawer-panel" onClick={(e) => e.stopPropagation()}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
               <div>
                 <h2 style={{ margin: 0, fontFamily: 'var(--font-display)' }}>
-                  {detailLoading ? 'Loading NSE Consolidated Data...' : selectedIpoDetail?.summary?.companyName}
+                  {detailLoading ? 'Loading Consolidated Data...' : selectedIpoDetail?.summary?.companyName}
                 </h2>
                 {selectedIpoDetail && (
-                  <div style={{ fontSize: 13, color: '#64748b', marginTop: 4 }}>
-                    NSE Symbol: <strong className="mono">{selectedIpoDetail.summary.symbol}</strong> · InvestorGain:{' '}
+                  <div style={{ fontSize: 13, color: 'var(--ink-muted)', marginTop: 4 }}>
+                    Symbol: <strong className="mono">{selectedIpoDetail.summary.symbol}</strong> · InvestorGain:{' '}
                     {renderFires(selectedIpoDetail.summary.fireRating)} · Registrar:{' '}
                     <strong>{selectedIpoDetail.registrar?.name}</strong>
                   </div>
@@ -215,18 +315,92 @@ export default function LiveIpoExplorer({ ipos, loading, onRefresh, onInspectIpo
 
             {detailLoading && (
               <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: 24 }}>
-                <div className="spinner" /> Fetching NSE consolidated QIB → HNI → Retail bids, Anchor PDF, SEBI DRHP & Top-10 GMP...
+                <div className="spinner" /> Fetching QIB → HNI → Retail bids, DRHP Retail %, Anchor Top-10, SEBI DRHP &amp; GMP...
               </div>
             )}
 
             {!detailLoading && selectedIpoDetail && (
               <div style={{ display: 'grid', gap: 18 }}>
+                {/* DRHP Retail Portion & Official SEBI PDF Verification */}
+                <div className="surface surface-pad">
+                  <h3 className="section-heading">
+                    <FileText size={16} /> DRHP Quota Split &amp; SEBI Offer Document
+                  </h3>
+                  <div className="kpi-strip" style={{ marginBottom: 12 }}>
+                    <div className="kpi-box">
+                      <div className="kpi-label">Retail Portion</div>
+                      <div className="kpi-value mono" style={{ color: 'var(--green)' }}>
+                        {selectedIpoDetail.quotaAllocation?.retailQuotaPct !== null &&
+                        selectedIpoDetail.quotaAllocation?.retailQuotaPct !== undefined
+                          ? `${selectedIpoDetail.quotaAllocation.retailQuotaPct}%`
+                          : '—'}
+                      </div>
+                      <div className="kpi-meta">{selectedIpoDetail.quotaAllocation?.sebiTrackLabel || 'DRHP Reservation'}</div>
+                    </div>
+                    <div className="kpi-box">
+                      <div className="kpi-label">HNI / NII Portion</div>
+                      <div className="kpi-value mono">
+                        {selectedIpoDetail.quotaAllocation?.hniQuotaPct !== null &&
+                        selectedIpoDetail.quotaAllocation?.hniQuotaPct !== undefined
+                          ? `${selectedIpoDetail.quotaAllocation.hniQuotaPct}%`
+                          : '—'}
+                      </div>
+                      <div className="kpi-meta">bNII (&gt;10L) &amp; sNII (2L–10L)</div>
+                    </div>
+                    <div className="kpi-box">
+                      <div className="kpi-label">QIB Portion</div>
+                      <div className="kpi-value mono">
+                        {selectedIpoDetail.quotaAllocation?.qibQuotaPct !== null &&
+                        selectedIpoDetail.quotaAllocation?.qibQuotaPct !== undefined
+                          ? `${selectedIpoDetail.quotaAllocation.qibQuotaPct}%`
+                          : '—'}
+                      </div>
+                      <div className="kpi-meta">Incl. Anchor allocation</div>
+                    </div>
+                  </div>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
+                    {selectedIpoDetail.sebiDrhp?.primaryFiling?.pdfUrl && (
+                      <a
+                        href={selectedIpoDetail.sebiDrhp.primaryFiling.pdfUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="btn btn-sm btn-primary"
+                      >
+                        Download SEBI {selectedIpoDetail.sebiDrhp.primaryFiling.docType} PDF <ExternalLink size={11} />
+                      </a>
+                    )}
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      disabled={drhpVerifyState.loading}
+                      onClick={() =>
+                        verifySebiPdf(selectedIpoDetail.summary.symbol, selectedIpoDetail.summary.series)
+                      }
+                    >
+                      {drhpVerifyState.loading ? 'Parsing SEBI PDF...' : 'Verify directly from SEBI PDF'}
+                    </button>
+                  </div>
+                  {drhpVerifyState.data && (
+                    <div className="alert alert-info" style={{ marginTop: 10 }}>
+                      <div>
+                        <strong>SEBI PDF Verification:</strong>{' '}
+                        {drhpVerifyState.data.verified
+                          ? `${drhpVerifyState.data.sebiRegulation || 'Offer Document'} · Retail from PDF: ${
+                              drhpVerifyState.data.retailPctFromPdf ?? selectedIpoDetail.quotaAllocation?.retailQuotaPct ?? '—'
+                            }% (${drhpVerifyState.data.sizeMb} MB, ${drhpVerifyState.data.totalPages || '?'} pages)`
+                          : drhpVerifyState.data.message || drhpVerifyState.data.error}
+                      </div>
+                    </div>
+                  )}
+                </div>
+
                 {/* Consolidated Bidding Strictly QIB -> HNI -> Retail */}
                 <div className="surface surface-pad">
                   <h3 className="section-heading">
-                    NSE Consolidated Bidding (Ordered: QIB → HNI → Retail)
+                    Consolidated Bidding (Ordered: QIB → HNI → Retail)
                     <span className="badge badge-slate">
-                      {selectedIpoDetail.consolidatedBidding?.isConsolidated ? 'NSE + BSE Consolidated' : 'NSE Live'}
+                      {selectedIpoDetail.consolidatedBidding?.sourceLabel ||
+                        (selectedIpoDetail.consolidatedBidding?.isConsolidated ? 'NSE + BSE Consolidated' : 'NSE Live')}
                     </span>
                   </h3>
                   <div className="quota-stack">
@@ -236,23 +410,23 @@ export default function LiveIpoExplorer({ ipos, loading, onRefresh, onInspectIpo
                         <div key={q.key} className="quota-card">
                           <div className="quota-head">
                             <strong>{q.label}</strong>
-                            <span className="mono" style={{ fontWeight: 700, color: '#1d4ed8' }}>
+                            <span className="mono" style={{ fontWeight: 700, color: 'var(--brand)' }}>
                               {q.timesSubscribed !== null ? `${q.timesSubscribed}x` : '0.00x'}
                             </span>
                           </div>
                           <div className="progress-track">
                             <div className="progress-fill" style={{ width: `${pctWidth}%` }} />
                           </div>
-                          <div style={{ fontSize: 12.5, color: '#475569', marginBottom: 6 }} className="mono">
-                            Offered: {(q.sharesOffered || 0).toLocaleString('en-IN')} · Bid:{' '}
-                            {(q.sharesBid || 0).toLocaleString('en-IN')}
+                          <div style={{ fontSize: 12.5, color: 'var(--ink-secondary)', marginBottom: 6 }} className="mono">
+                            Offered: {(q.sharesOffered || 0).toLocaleString('en-IN')}
+                            {q.sharesBid ? ` · Bid: ${q.sharesBid.toLocaleString('en-IN')}` : ''}
                           </div>
                           {q.subCategories?.map((sub, idx) => (
                             <div key={idx} className="sub-row">
                               <span>{sub.shortLabel || sub.category}</span>
                               <span className="mono">
-                                {(sub.sharesBid || 0).toLocaleString('en-IN')} shares
-                                {sub.timesSubscribed !== null ? ` (${sub.timesSubscribed}x)` : ''}
+                                {sub.sharesBid ? `${sub.sharesBid.toLocaleString('en-IN')} shares ` : ''}
+                                {sub.timesSubscribed !== null ? `(${sub.timesSubscribed}x)` : ''}
                               </span>
                             </div>
                           ))}
@@ -263,9 +437,7 @@ export default function LiveIpoExplorer({ ipos, loading, onRefresh, onInspectIpo
                       <div className="alert alert-info" style={{ justifyContent: 'space-between' }}>
                         <strong>Total Consolidated Subscription</strong>
                         <span className="mono" style={{ fontWeight: 700 }}>
-                          {selectedIpoDetail.consolidatedBidding.total.timesSubscribed}x (
-                          {(selectedIpoDetail.consolidatedBidding.total.sharesBid || 0).toLocaleString('en-IN')} /{' '}
-                          {(selectedIpoDetail.consolidatedBidding.total.sharesOffered || 0).toLocaleString('en-IN')} shares)
+                          {selectedIpoDetail.consolidatedBidding.total.timesSubscribed}x
                         </span>
                       </div>
                     )}
@@ -290,7 +462,7 @@ export default function LiveIpoExplorer({ ipos, loading, onRefresh, onInspectIpo
                     </div>
                     <div className="kpi-box">
                       <div className="kpi-label">Est. Profit / Lot</div>
-                      <div className="kpi-value mono" style={{ color: '#15803d' }}>
+                      <div className="kpi-value mono" style={{ color: 'var(--green)' }}>
                         ₹{(selectedIpoDetail.gmpConsensus?.estimatedProfitPerLot || 0).toLocaleString('en-IN')}
                       </div>
                     </div>
@@ -310,13 +482,13 @@ export default function LiveIpoExplorer({ ipos, loading, onRefresh, onInspectIpo
                           {selectedIpoDetail.gmpConsensus.sources.map((s, idx) => (
                             <tr key={idx}>
                               <td>
-                                <a href={s.url} target="_blank" rel="noopener noreferrer" style={{ color: '#1d4ed8', fontWeight: 600 }}>
+                                <a href={s.url} target="_blank" rel="noopener noreferrer" style={{ color: 'var(--brand)', fontWeight: 600 }}>
                                   {s.sourceName} <ExternalLink size={11} />
                                 </a>
                               </td>
                               <td className="mono">₹{s.gmpInr}</td>
                               <td className="mono">{s.gmpPctComputed !== null ? `+${s.gmpPctComputed}%` : '—'}</td>
-                              <td style={{ fontSize: 12, color: '#64748b' }}>{s.updatedText}</td>
+                              <td style={{ fontSize: 12, color: 'var(--ink-muted)' }}>{s.updatedText}</td>
                             </tr>
                           ))}
                         </tbody>

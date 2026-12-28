@@ -1,38 +1,44 @@
-import React, { useEffect, useState } from 'react';
-import { AlertTriangle, Building2, CheckCircle2, ExternalLink, FileText, ShieldAlert, TrendingUp } from 'lucide-react';
+import React, { useState } from 'react';
+import {
+  AlertTriangle,
+  Building2,
+  Calendar,
+  CheckCircle2,
+  ExternalLink,
+  FileText,
+  ShieldAlert,
+  TrendingUp,
+} from 'lucide-react';
 
-export default function ApplyOrNotSection() {
-  const [guide, setGuide] = useState(null);
-  const [selectedDate, setSelectedDate] = useState('');
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(null);
-  const [sensitivityMode, setSensitivityMode] = useState('listing'); // 'listing' vs 'gmp'
+export default function ApplyOrNotSection({ guide, selectedDate, loading, error, onSelectDate }) {
+  const [sensitivityMode, setSensitivityMode] = useState('listing');
+  const [boardFilter, setBoardFilter] = useState('All');
+  const [pdfVerifyMap, setPdfVerifyMap] = useState({});
 
-  const loadGuide = async (closeDate = '') => {
-    setLoading(true);
-    setError(null);
+  const currentDate = selectedDate || guide?.selectedClosingDate || '';
+
+  const handleDateChange = (d) => {
+    onSelectDate(d);
+  };
+
+  const verifySebiPdfForSymbol = async (symbol, series) => {
+    setPdfVerifyMap((prev) => ({ ...prev, [symbol]: { loading: true, data: null, error: '' } }));
     try {
-      const q = closeDate ? `?closeDate=${encodeURIComponent(closeDate)}` : '';
-      const res = await fetch(`/api/v1/apply-guide${q}`);
+      const res = await fetch(
+        `/api/v1/ipos/${encodeURIComponent(symbol)}/drhp-verify?series=${encodeURIComponent(series || 'EQ')}`
+      );
       const json = await res.json();
-      if (!json.ok) throw new Error(json.error || 'Failed to load Apply or Not guide');
-      setGuide(json.data);
-      setSelectedDate(json.data.selectedClosingDate || '');
+      if (!json.ok) throw new Error(json.error || 'PDF parse failed');
+      setPdfVerifyMap((prev) => ({ ...prev, [symbol]: { loading: false, data: json.data, error: '' } }));
     } catch (err) {
-      setError(err.message);
-    } finally {
-      setLoading(false);
+      setPdfVerifyMap((prev) => ({ ...prev, [symbol]: { loading: false, data: null, error: err.message } }));
     }
   };
 
-  useEffect(() => {
-    loadGuide();
-  }, []);
-
-  const handleDateChange = (d) => {
-    setSelectedDate(d);
-    loadGuide(d);
-  };
+  const allSections = guide?.sections || [];
+  const visibleSections = allSections.filter((s) =>
+    boardFilter === 'All' ? true : s.summary?.board === boardFilter
+  );
 
   return (
     <div>
@@ -42,23 +48,39 @@ export default function ApplyOrNotSection() {
             <h2 style={{ margin: '0 0 4px', fontFamily: 'var(--font-display)', fontSize: 19 }}>
               Apply or Not — Closing-Date Decision Center
             </h2>
-            <p style={{ margin: 0, fontSize: 13.5, color: '#475569' }}>
-              Separate full analysis sections for every IPO closing on the selected date: Consolidated NSE Bids (QIB → HNI → Retail), Top-10 Anchor Investors, Major MF/Bank alerts, SEBI DRHP Valuation &amp; ±5%/±10%/±15% P/E sensitivity.
+            <p style={{ margin: 0, fontSize: 13.5, color: 'var(--ink-secondary)' }}>
+              Separate full sections for every IPO closing on the selected date (open, upcoming &amp; past listed): QIB → HNI → Retail subscriptions, DRHP Retail Portion %, Top-10 Anchor Investors, Major MF/Bank alerts &amp; SEBI DRHP ±5/10/15% P/E sensitivity.
             </p>
           </div>
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, alignItems: 'center' }}>
             <label style={{ fontSize: 13, fontWeight: 600 }}>Closing Date:</label>
             <select
               className="select mono"
-              value={selectedDate}
+              value={currentDate}
               onChange={(e) => handleDateChange(e.target.value)}
             >
               {(guide?.availableClosingDates || []).map((d) => (
                 <option key={d} value={d}>
-                  {d}
+                  {d === guide?.todayDate ? `${d} (Today)` : d}
                 </option>
               ))}
             </select>
+            <div className="chip-row">
+              {[
+                { key: 'All', label: `All (${allSections.length})` },
+                { key: 'Mainboard', label: `Mainboard IPO (${allSections.filter((s) => s.summary?.board === 'Mainboard').length})` },
+                { key: 'SME', label: `SME IPO (${allSections.filter((s) => s.summary?.board === 'SME').length})` },
+              ].map((b) => (
+                <button
+                  key={b.key}
+                  type="button"
+                  className={`chip ${boardFilter === b.key ? 'active' : ''}`}
+                  onClick={() => setBoardFilter(b.key)}
+                >
+                  {b.label}
+                </button>
+              ))}
+            </div>
             <div className="chip-row">
               <button
                 type="button"
@@ -78,11 +100,27 @@ export default function ApplyOrNotSection() {
           </div>
         </div>
 
+        {/* Quick Date Chips for 1-click switching across Today, Open & Past Closing Dates */}
+        {guide?.availableClosingDates?.length > 0 && (
+          <div className="chip-row" style={{ marginTop: 12 }}>
+            {guide.availableClosingDates.slice(0, 8).map((d) => (
+              <button
+                key={d}
+                type="button"
+                className={`chip mono ${currentDate === d ? 'active' : ''}`}
+                onClick={() => handleDateChange(d)}
+              >
+                {d === guide.todayDate ? `${d} · Today` : d}
+              </button>
+            ))}
+          </div>
+        )}
+
         {guide?.multipleClosingSameDate && (
           <div className="alert alert-info" style={{ marginTop: 14 }}>
             <TrendingUp size={17} style={{ flexShrink: 0, marginTop: 2 }} />
             <div>
-              <strong>{guide.ipoCountOnDate} IPOs close on {guide.selectedClosingDate}</strong> — rendered in separate dedicated analysis sections below so you can compare Institutional Anchor quality, QIB demand, and post-listing P/E side by side.
+              <strong>{guide.ipoCountOnDate} IPOs close on {guide.selectedClosingDate}</strong> — rendered in separate dedicated analysis sections below so you can compare Institutional Anchor quality, DRHP Retail %, QIB demand, and post-listing P/E side by side.
             </div>
           </div>
         )}
@@ -90,14 +128,50 @@ export default function ApplyOrNotSection() {
 
       {loading && (
         <div className="surface surface-pad" style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-          <div className="spinner" /> Computing NSE consolidated bids, Anchor Top-10 tables, SEBI DRHP ratios &amp; GMP sensitivity across all IPOs closing on {selectedDate || 'selected date'}...
+          <div className="spinner" /> Loading consolidated subscriptions, DRHP Retail %, Top-10 Anchors &amp; valuation for {currentDate || 'selected date'}...
         </div>
       )}
 
-      {error && <div className="alert alert-danger">{error}</div>}
+      {error && <div className="alert alert-danger" style={{ marginBottom: 16 }}>{error}</div>}
+
+      {/* Instant empty-state when NO IPO closes on Today's / selected date or board filter */}
+      {!loading && guide && (guide.ipoCountOnDate === 0 || visibleSections.length === 0) && (
+        <div className="surface surface-pad">
+          <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 14 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+              <Calendar size={22} color="var(--brand)" />
+              <div>
+                <h3 style={{ margin: '0 0 3px', fontFamily: 'var(--font-display)' }}>
+                  {guide.ipoCountOnDate === 0
+                    ? `No IPO closes on ${guide.selectedClosingDate}`
+                    : `No ${boardFilter} IPO closes on ${guide.selectedClosingDate}`}
+                </h3>
+                <p style={{ margin: 0, fontSize: 13.5, color: 'var(--ink-secondary)' }}>
+                  {guide.ipoCountOnDate === 0
+                    ? 'Instant check completed with zero delay. Jump directly to the next open closing date or inspect past closed IPOs.'
+                    : 'Switch back to All IPOs or pick another closing date above.'}
+                </p>
+              </div>
+            </div>
+            {guide.ipoCountOnDate > 0 ? (
+              <button type="button" className="btn btn-primary" onClick={() => setBoardFilter('All')}>
+                Show All {guide.ipoCountOnDate} IPOs on {guide.selectedClosingDate}
+              </button>
+            ) : guide.nextSuggestedDate ? (
+              <button
+                type="button"
+                className="btn btn-primary"
+                onClick={() => handleDateChange(guide.nextSuggestedDate)}
+              >
+                View IPOs Closing {guide.nextSuggestedDate}
+              </button>
+            ) : null}
+          </div>
+        </div>
+      )}
 
       {!loading &&
-        (guide?.sections || []).map((ipo, index) => {
+        visibleSections.map((ipo, index) => {
           const rec = ipo.valuation?.recommendation || {};
           const toneBadge =
             rec.verdictTone === 'apply'
@@ -108,6 +182,8 @@ export default function ApplyOrNotSection() {
 
           const anchor = ipo.anchorBook || {};
           const val = ipo.valuation || {};
+          const quota = ipo.quotaAllocation || {};
+          const pdfVerify = pdfVerifyMap[ipo.summary.symbol];
 
           return (
             <section key={ipo.summary.symbol} className="ipo-decision-section" id={`apply-section-${ipo.summary.symbol}`}>
@@ -117,7 +193,15 @@ export default function ApplyOrNotSection() {
                   <div className="badge-row" style={{ marginBottom: 6 }}>
                     <span className="badge badge-slate">IPO #{index + 1}</span>
                     <span className="pill-board">{ipo.summary.board}</span>
-                    <span className="mono" style={{ fontSize: 12, color: '#64748b' }}>
+                    <span className={`badge ${ipo.summary.status === 'Open' ? 'badge-green' : 'badge-slate'}`}>
+                      {ipo.summary.status}
+                    </span>
+                    {quota.retailQuotaPct !== null && quota.retailQuotaPct !== undefined && (
+                      <span className={`badge ${quota.retailQuotaPct >= 30 ? 'badge-green' : 'badge-amber'} mono`}>
+                        {quota.retailQuotaPct}% Retail ({quota.retailQuotaPct >= 30 ? 'Reg 6(1)' : quota.retailQuotaPct <= 12 ? 'Reg 6(2)' : 'DRHP'})
+                      </span>
+                    )}
+                    <span className="mono" style={{ fontSize: 12, color: 'var(--ink-muted)' }}>
                       {ipo.summary.symbol} · Closes {ipo.summary.closeDate}
                     </span>
                     <span>{'🔥'.repeat(Math.min(5, ipo.summary.fireRating || 0)) || 'No Rating'}</span>
@@ -125,7 +209,7 @@ export default function ApplyOrNotSection() {
                   <h3 style={{ margin: 0, fontFamily: 'var(--font-display)', fontSize: 22 }}>
                     {ipo.summary.companyName}
                   </h3>
-                  <div style={{ fontSize: 13, color: '#475569', marginTop: 4 }} className="mono">
+                  <div style={{ fontSize: 13, color: 'var(--ink-secondary)', marginTop: 4 }} className="mono">
                     Price Band: ₹{val.lowerBand ?? '—'} – ₹{val.upperBand ?? '—'} · Lot: {ipo.summary.lotSize ?? '—'} shares · Avg GMP: ₹{ipo.gmpConsensus?.averageGmpInr ?? 0} ({val.gmpGainPct !== null ? `+${val.gmpGainPct}%` : '—'})
                   </div>
                 </div>
@@ -133,11 +217,55 @@ export default function ApplyOrNotSection() {
                   <div className={`badge ${toneBadge}`} style={{ fontSize: 14, padding: '7px 14px' }}>
                     {rec.verdict} · Score {rec.score}/100
                   </div>
-                  <div style={{ fontSize: 12, color: '#64748b', marginTop: 6 }}>
+                  <div style={{ fontSize: 12, color: 'var(--ink-muted)', marginTop: 6 }}>
                     Est. Listing: <strong className="mono">₹{val.gmpListingPrice ?? '—'}</strong> · Profit/Lot:{' '}
-                    <strong className="mono" style={{ color: '#15803d' }}>
+                    <strong className="mono" style={{ color: 'var(--green)' }}>
                       ₹{(ipo.gmpConsensus?.estimatedProfitPerLot || 0).toLocaleString('en-IN')}
                     </strong>
+                  </div>
+                </div>
+              </div>
+
+              {/* DRHP Quota Breakdown Strip */}
+              <div className="kpi-strip" style={{ marginBottom: 16 }}>
+                <div className="kpi-box">
+                  <div className="kpi-label">Retail Quota (DRHP)</div>
+                  <div className="kpi-value mono" style={{ color: 'var(--green)' }}>
+                    {quota.retailQuotaPct !== null && quota.retailQuotaPct !== undefined ? `${quota.retailQuotaPct}%` : '—'}
+                  </div>
+                  <div className="kpi-meta">
+                    {quota.sebiTrackLabel || 'Of Net Issue'}
+                    {quota.retailShares ? ` · ${quota.retailShares.toLocaleString('en-IN')} sh` : ''}
+                  </div>
+                </div>
+                <div className="kpi-box">
+                  <div className="kpi-label">HNI / NII Quota</div>
+                  <div className="kpi-value mono">
+                    {quota.hniQuotaPct !== null && quota.hniQuotaPct !== undefined ? `${quota.hniQuotaPct}%` : '—'}
+                  </div>
+                  <div className="kpi-meta">
+                    {quota.hniShares ? `${quota.hniShares.toLocaleString('en-IN')} shares` : 'bNII + sNII split'}
+                  </div>
+                </div>
+                <div className="kpi-box">
+                  <div className="kpi-label">QIB Quota</div>
+                  <div className="kpi-value mono">
+                    {quota.qibQuotaPct !== null && quota.qibQuotaPct !== undefined ? `${quota.qibQuotaPct}%` : '—'}
+                  </div>
+                  <div className="kpi-meta">
+                    {quota.qibShares ? `${quota.qibShares.toLocaleString('en-IN')} shares` : 'Incl. Anchor Book'}
+                  </div>
+                </div>
+                <div className="kpi-box">
+                  <div className="kpi-label">Total Subscription</div>
+                  <div className="kpi-value mono" style={{ color: 'var(--brand)' }}>
+                    {ipo.consolidatedBidding?.total?.timesSubscribed !== null &&
+                    ipo.consolidatedBidding?.total?.timesSubscribed !== undefined
+                      ? `${ipo.consolidatedBidding.total.timesSubscribed}x`
+                      : '—'}
+                  </div>
+                  <div className="kpi-meta">
+                    {ipo.consolidatedBidding?.sourceLabel || 'NSE + BSE Consolidated'}
                   </div>
                 </div>
               </div>
@@ -162,19 +290,18 @@ export default function ApplyOrNotSection() {
                 ))}
               </div>
 
-              {/* 2-Column Deep Analytics: (Left) NSE QIB->HNI->Retail + SEBI DRHP Links | (Right) Top 10 Anchor Investors + Major MF/Bank Warning */}
+              {/* 2-Column Deep Analytics: (Left) Consolidated QIB->HNI->Retail + SEBI DRHP Download | (Right) Top 10 Anchor Investors + Major MF/Bank Warning */}
               <div className="two-col" style={{ marginBottom: 20 }}>
-                {/* Consolidated Bidding (Strictly QIB -> HNI -> Retail) */}
                 <div className="surface surface-pad">
                   <h4 className="section-heading">
-                    1. NSE Consolidated Subscription (QIB → HNI → Retail)
+                    1. Consolidated Subscription (QIB → HNI → Retail)
                   </h4>
                   <div className="quota-stack">
                     {(ipo.consolidatedBidding?.orderedQuotas || []).map((q) => (
                       <div key={q.key} className="quota-card">
                         <div className="quota-head">
                           <span style={{ fontWeight: 600, fontSize: 13.5 }}>{q.label}</span>
-                          <span className="mono" style={{ fontWeight: 700, color: '#1d4ed8' }}>
+                          <span className="mono" style={{ fontWeight: 700, color: 'var(--brand)' }}>
                             {q.timesSubscribed !== null ? `${q.timesSubscribed}x` : '0.00x'}
                           </span>
                         </div>
@@ -184,9 +311,9 @@ export default function ApplyOrNotSection() {
                             style={{ width: `${Math.min(100, Math.max(2, (q.timesSubscribed || 0) * 10))}%` }}
                           />
                         </div>
-                        <div className="mono" style={{ fontSize: 12, color: '#475569' }}>
-                          Offered: {(q.sharesOffered || 0).toLocaleString('en-IN')} · Bid:{' '}
-                          {(q.sharesBid || 0).toLocaleString('en-IN')}
+                        <div className="mono" style={{ fontSize: 12, color: 'var(--ink-secondary)' }}>
+                          Offered: {(q.sharesOffered || 0).toLocaleString('en-IN')}
+                          {q.sharesBid ? ` · Bid: ${q.sharesBid.toLocaleString('en-IN')}` : ''}
                         </div>
                         {q.subCategories?.map((sub, idx) => (
                           <div key={idx} className="sub-row">
@@ -211,9 +338,9 @@ export default function ApplyOrNotSection() {
                           href={ipo.sebiDrhp.primaryFiling.pdfUrl}
                           target="_blank"
                           rel="noopener noreferrer"
-                          className="btn btn-sm"
+                          className="btn btn-sm btn-primary"
                         >
-                          SEBI {ipo.sebiDrhp.primaryFiling.docType} PDF <ExternalLink size={11} />
+                          Download SEBI {ipo.sebiDrhp.primaryFiling.docType} PDF <ExternalLink size={11} />
                         </a>
                       )}
                       {ipo.sebiDrhp?.primaryFiling?.pageUrl && (
@@ -231,12 +358,27 @@ export default function ApplyOrNotSection() {
                           NSE RHP ZIP <ExternalLink size={11} />
                         </a>
                       )}
-                      {ipo.nseIssueInfo?.anchorZipUrl && (
-                        <a href={ipo.nseIssueInfo.anchorZipUrl} target="_blank" rel="noopener noreferrer" className="btn btn-sm">
-                          NSE Anchor Intimation ZIP <ExternalLink size={11} />
-                        </a>
-                      )}
+                      <button
+                        type="button"
+                        className="btn btn-sm"
+                        disabled={pdfVerify?.loading}
+                        onClick={() => verifySebiPdfForSymbol(ipo.summary.symbol, ipo.summary.series)}
+                      >
+                        {pdfVerify?.loading ? 'Parsing SEBI PDF...' : 'Verify Quota from SEBI PDF'}
+                      </button>
                     </div>
+                    {pdfVerify?.data && (
+                      <div className="alert alert-info" style={{ marginTop: 10 }}>
+                        <div style={{ fontSize: 12.5 }}>
+                          <strong>SEBI PDF Check:</strong>{' '}
+                          {pdfVerify.data.verified
+                            ? `${pdfVerify.data.sebiRegulation || 'SEBI ICDR Document'} · Retail from PDF: ${
+                                pdfVerify.data.retailPctFromPdf ?? quota.retailQuotaPct ?? '—'
+                              }% (${pdfVerify.data.sizeMb} MB, ${pdfVerify.data.totalPages || '?'} pages)`
+                            : pdfVerify.data.message || pdfVerify.data.error}
+                        </div>
+                      </div>
+                    )}
                   </div>
                 </div>
 
@@ -283,7 +425,7 @@ export default function ApplyOrNotSection() {
                       <CheckCircle2 size={17} style={{ flexShrink: 0, marginTop: 2 }} />
                       <div>
                         <strong>Major Institutional Backing Verified:</strong>{' '}
-                        {anchor.matchedMutualFunds?.length || 0} Mutual Fund scheme(s) and{' '}
+                        {anchor.matchedMutualFunds?.length || 0} Tier-1 Mutual Fund scheme(s) and{' '}
                         {anchor.matchedBanks?.length || 0} Major Bank/FI participant(s).
                       </div>
                     </div>
@@ -349,7 +491,7 @@ export default function ApplyOrNotSection() {
                   </div>
                   <div className="kpi-box">
                     <div className="kpi-label">At GMP Listing P/E</div>
-                    <div className="kpi-value mono" style={{ color: '#1d4ed8' }}>
+                    <div className="kpi-value mono" style={{ color: 'var(--brand)' }}>
                       {val.listingPeBase ? `${val.listingPeBase}x` : '—'}
                     </div>
                     <div className="kpi-meta">At ₹{val.gmpListingPrice ?? '—'} est. listing</div>
@@ -382,11 +524,11 @@ export default function ApplyOrNotSection() {
                           return (
                             <tr
                               key={row.scenario}
-                              style={isBase ? { background: '#eff6ff', fontWeight: 700 } : undefined}
+                              style={isBase ? { background: 'var(--brand-soft)', fontWeight: 700 } : undefined}
                             >
                               <td className="mono">{row.scenario}</td>
                               <td className="mono">₹{price}</td>
-                              <td className="mono" style={{ color: Number(gain) >= 0 ? '#15803d' : '#b91c1c' }}>
+                              <td className="mono" style={{ color: Number(gain) >= 0 ? 'var(--green)' : 'var(--red)' }}>
                                 {Number(gain) >= 0 ? '+' : ''}
                                 {gain}%
                               </td>

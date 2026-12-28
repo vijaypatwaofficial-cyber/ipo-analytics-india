@@ -24,7 +24,7 @@ async function fetchSebiListingIndex() {
     const entries = [];
     const results = await Promise.allSettled(
       SEBI_FILINGS_URLS.map(async (src) => {
-        const res = await fetchWithTimeout(src.url, {}, 12000);
+        const res = await fetchWithTimeout(src.url, {}, 9000);
         if (!res.ok) return [];
         const html = await res.text();
         const $ = cheerio.load(html);
@@ -53,10 +53,10 @@ async function fetchSebiListingIndex() {
   return value;
 }
 
-async function resolveSebiPdfUrl(pageUrl) {
+export async function resolveSebiPdfUrl(pageUrl) {
   if (!pageUrl) return null;
   const { value } = await cachedFetchText(`sebi:pdf:${pageUrl}`, 60 * 60 * 1000, async () => {
-    const res = await fetchWithTimeout(pageUrl, {}, 10000);
+    const res = await fetchWithTimeout(pageUrl, {}, 7000);
     if (!res.ok) return null;
     const html = await res.text();
     const m =
@@ -68,21 +68,41 @@ async function resolveSebiPdfUrl(pageUrl) {
   return value;
 }
 
-export async function findSebiOfferDocument(companyName) {
-  const index = await fetchSebiListingIndex();
-  const matches = index
-    .map((entry) => {
-      const cleanedTitle = entry.title
-        .replace(/\s*-\s*(addendum|corrigendum|drhp|rhp|udrhp|prospectus|draft\s+abridged).*$/i, '')
-        .replace(/\b(addendum|corrigendum|drhp|rhp|udrhp|prospectus|draft\s+abridged)\b.*$/i, '')
-        .trim();
-      return {
-        ...entry,
-        score: tokenMatchScore(companyName, cleanedTitle),
-      };
-    })
-    .filter((m) => m.score >= 0.55)
-    .sort((a, b) => b.score - a.score);
+export async function findSebiOfferDocument(companyName, knownSebiUrls = [], directPdfFallbacks = []) {
+  // Prioritize direct SEBI DRHP/RHP page links linked to this specific company
+  const prioritized = [];
+  for (const u of knownSebiUrls) {
+    const isDrhp = /drhp/i.test(u);
+    const isRhp = /rhp|red-herring/i.test(u);
+    prioritized.push({
+      docType: isDrhp ? 'DRHP' : isRhp ? 'RHP' : 'Offer Document',
+      date: '',
+      title: decodeURIComponent(u.split('/').pop() || '').replace(/_\d+\.html$/i, '').replace(/-/g, ' '),
+      pageUrl: u,
+      score: isDrhp ? 1.0 : 0.96,
+    });
+  }
+
+  let matches = prioritized;
+  if (!matches.length) {
+    const index = await fetchSebiListingIndex().catch(() => []);
+    matches = index
+      .map((entry) => {
+        const cleanedTitle = entry.title
+          .replace(/\s*-\s*(addendum|corrigendum|drhp|rhp|udrhp|prospectus|draft\s+abridged).*$/i, '')
+          .replace(/\b(addendum|corrigendum|drhp|rhp|udrhp|prospectus|draft\s+abridged)\b.*$/i, '')
+          .trim();
+        return {
+          ...entry,
+          score: tokenMatchScore(companyName, cleanedTitle),
+        };
+      })
+      .filter((m) => m.score >= 0.55)
+      .sort((a, b) => b.score - a.score);
+  } else {
+    // Prefer DRHP over Addendum when both exist, or RHP
+    matches.sort((a, b) => b.score - a.score);
+  }
 
   const primary = matches[0] || null;
   let pdfUrl = null;
@@ -93,21 +113,36 @@ export async function findSebiOfferDocument(companyName) {
       pdfUrl = null;
     }
   }
+  if (!pdfUrl && directPdfFallbacks.length) {
+    pdfUrl = directPdfFallbacks[0];
+  }
 
   return {
-    matched: Boolean(primary),
+    matched: Boolean(primary || pdfUrl),
     sourceWebsite: 'https://www.sebi.gov.in/filings/public-issues.html',
-    primaryFiling: primary ? { ...primary, pdfUrl } : null,
+    primaryFiling: primary
+      ? { ...primary, pdfUrl }
+      : pdfUrl
+      ? { docType: 'DRHP', date: '', title: `${companyName} DRHP PDF`, pageUrl: null, pdfUrl }
+      : null,
     relatedFilings: matches.slice(0, 4),
   };
 }
 
-function httpsGetBuffer(url, maxBytes = 12 * 1024 * 1024, timeoutMs = 4500) {
+function httpsGetBuffer(url, maxBytes = 12 * 1024 * 1024, timeoutMs = 5500) {
   return new Promise((resolve, reject) => {
     const req = https.get(
       url,
       { timeout: timeoutMs, headers: { ...BROWSER_HEADERS, Connection: 'close' } },
       (res) => {
+        if ([301, 302, 303, 307, 308].includes(res.statusCode) && res.headers.location) {
+          res.resume();
+          const next = res.headers.location.startsWith('http')
+            ? res.headers.location
+            : new URL(res.headers.location, url).toString();
+          resolve(httpsGetBuffer(next, maxBytes, timeoutMs));
+          return;
+        }
         if (res.statusCode < 200 || res.statusCode >= 300) {
           res.resume();
           return reject(new Error(`HTTP ${res.statusCode}`));
@@ -115,7 +150,7 @@ function httpsGetBuffer(url, maxBytes = 12 * 1024 * 1024, timeoutMs = 4500) {
         const cl = Number(res.headers['content-length'] || 0);
         if (cl > maxBytes) {
           res.destroy();
-          return reject(new Error('File exceeds limit'));
+          return reject(new Error('File exceeds size limit'));
         }
         const chunks = [];
         let total = 0;
@@ -123,7 +158,7 @@ function httpsGetBuffer(url, maxBytes = 12 * 1024 * 1024, timeoutMs = 4500) {
           total += c.length;
           if (total > maxBytes) {
             res.destroy();
-            return reject(new Error('File exceeds limit'));
+            return reject(new Error('File exceeds size limit'));
           }
           chunks.push(c);
         });
@@ -133,6 +168,39 @@ function httpsGetBuffer(url, maxBytes = 12 * 1024 * 1024, timeoutMs = 4500) {
     req.on('timeout', () => req.destroy(new Error('Timeout')));
     req.on('error', reject);
   });
+}
+
+/**
+ * Downloads and parses official SEBI DRHP/RHP PDF (first few pages) to verify SEBI ICDR Regulation (6(1)/6(2))
+ * and Retail/NII/QIB quota percentages directly from the PDF.
+ */
+export async function extractDrhpDetailsFromPdfUrl(pdfUrl) {
+  if (!pdfUrl) return null;
+  const { value } = await cachedFetchText(`sebi:pdf-parse:${pdfUrl}`, 6 * 60 * 60 * 1000, async () => {
+    try {
+      const buf = await httpsGetBuffer(pdfUrl, 26 * 1024 * 1024, 25000);
+      const info = await pdfParse(buf, { max: 4 });
+      const text = (info.text || '').replace(/\s+/g, ' ');
+      const regMatch = text.match(/Regulation\s+6\(([12])\)/i);
+      const retailMatch = text.match(/(?:not\s+less\s+than|up\s+to|approximately)\s*(\d+(?:\.\d+)?)\s*%[^.]{0,100}?(?:Retail|RIBs)/i)
+        || text.match(/(?:Retail\s+Individual\s+(?:Bidders|Investors)|RIBs)[^.]{0,80}?(\d+(?:\.\d+)?)\s*%/i);
+      const niiMatch = text.match(/(?:Non-?Institutional\s+(?:Bidders|Investors)|NIBs)[^.]{0,80}?(\d+(?:\.\d+)?)\s*%/i);
+      const qibMatch = text.match(/(?:Qualified\s+Institutional\s+Buyers|QIBs)[^.]{0,80}?(\d+(?:\.\d+)?)\s*%/i);
+      return {
+        pdfUrl,
+        sizeMb: Number((buf.length / (1024 * 1024)).toFixed(2)),
+        totalPages: info.numpages || null,
+        sebiRegulation: regMatch ? `Regulation 6(${regMatch[1]})` : null,
+        retailPctFromPdf: retailMatch ? Number(retailMatch[1]) : null,
+        hniPctFromPdf: niiMatch ? Number(niiMatch[1]) : null,
+        qibPctFromPdf: qibMatch ? Number(qibMatch[1]) : null,
+        snippet: text.slice(0, 500),
+      };
+    } catch (err) {
+      return { pdfUrl, error: err.message };
+    }
+  });
+  return value;
 }
 
 /**

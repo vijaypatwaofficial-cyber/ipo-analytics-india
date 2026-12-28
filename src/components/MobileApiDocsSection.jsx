@@ -31,9 +31,9 @@ export default function MobileApiDocsSection() {
     <div style={{ display: 'grid', gap: 18 }}>
       <div className="surface surface-pad">
         <h2 style={{ margin: '0 0 6px', fontFamily: 'var(--font-display)', fontSize: 19, display: 'flex', alignItems: 'center', gap: 8 }}>
-          <Smartphone size={18} color="#1d4ed8" /> API-First Architecture for Upcoming Mobile App
+          <Smartphone size={18} color="var(--brand)" /> API-First Architecture for Upcoming Mobile App
         </h2>
-        <p style={{ margin: 0, fontSize: 13.5, color: '#475569' }}>
+        <p style={{ margin: 0, fontSize: 13.5, color: 'var(--ink-secondary)' }}>
           All data pipelines expose versioned REST JSON endpoints under <code>/api/v1/*</code> with CORS enabled, so your Flutter, React Native, or Android/iOS mobile app can connect directly without duplicating scraping or valuation logic.
         </p>
       </div>
@@ -81,7 +81,7 @@ export default function MobileApiDocsSection() {
                         Run GET
                       </button>
                     ) : (
-                      <span style={{ fontSize: 12, color: '#64748b' }}>Use Allotment tab</span>
+                      <span style={{ fontSize: 12, color: 'var(--ink-muted)' }}>Use Allotment tab</span>
                     )}
                   </td>
                 </tr>

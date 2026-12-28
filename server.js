@@ -7,6 +7,7 @@ import {
   getMergedIpoList,
   getRegistrarDirectory,
 } from './src-server/services/ipoOrchestrator.js';
+import { extractDrhpDetailsFromPdfUrl } from './src-server/services/sebiDrhpService.js';
 import { runBatchAllotmentCheck } from './src-server/services/registrarService.js';
 import { getAdminServices, verifyBearerToken } from './src-server/firebaseAdmin.js';
 
@@ -44,24 +45,29 @@ app.get('/api/v1/docs', (_req, res) => {
       title: 'IPO Analytics India API',
       version: '1.0.0',
       description:
-        'API-first backend powering both the Web Platform and Mobile App (NSE Live Bidding, SEBI DRHP Valuation, Top-10 Anchor Investors, Post-Dec-23 GMP Consensus, InvestorGain Ratings, and Parallel PAN Allotment Checks).',
+        'API-first backend powering both the Web Platform and Mobile App (NSE Live Bidding, SEBI DRHP Valuation & Retail Quota %, Top-10 Anchor Investors, Post-Dec-23 GMP Consensus, InvestorGain Ratings, and Parallel PAN Allotment Checks).',
     },
     endpoints: [
       { method: 'GET', path: '/api/v1/health', summary: 'Health & backend status' },
       {
         method: 'GET',
         path: '/api/v1/ipos',
-        summary: 'List all Open, Upcoming, and Closed IPOs merged from NSE, InvestorGain, and Top-10 GMP sources',
+        summary: 'List all Open, Upcoming, and Closed IPOs merged from NSE, InvestorGain, DRHP Retail Quota %, and Top-10 GMP sources',
       },
       {
         method: 'GET',
         path: '/api/v1/ipos/:symbol',
-        summary: 'Full IPO analytics: NSE QIB -> HNI -> Retail bidding, Top-10 Anchors, Major MF/Bank warning, SEBI DRHP Valuation & ±5/10/15% P/E sensitivity',
+        summary: 'Full IPO analytics: NSE/Exchange QIB -> HNI -> Retail bidding, Retail Quota %, Top-10 Anchors, Major MF/Bank warning, SEBI DRHP Valuation & ±5/10/15% P/E sensitivity',
+      },
+      {
+        method: 'GET',
+        path: '/api/v1/ipos/:symbol/drhp-verify',
+        summary: 'Download & parse official SEBI DRHP/RHP PDF to verify Regulation 6(1)/6(2) and Retail Quota % directly from SEBI',
       },
       {
         method: 'GET',
         path: '/api/v1/apply-guide?closeDate=30-Dec-2026',
-        summary: 'Separate Apply-or-Not & Valuation sections for every IPO closing on the selected date',
+        summary: 'Separate Apply-or-Not & Valuation sections for every IPO closing on the selected date (supports Open, Upcoming, and Past/Closed dates)',
       },
       {
         method: 'GET',
@@ -93,6 +99,35 @@ app.get('/api/v1/ipos/:symbol', async (req, res) => {
     res.json({ ok: true, data });
   } catch (err) {
     res.status(500).json({ ok: false, error: err.message || 'Failed to fetch IPO analysis' });
+  }
+});
+
+app.get('/api/v1/ipos/:symbol/drhp-verify', async (req, res) => {
+  try {
+    const series = req.query.series ? String(req.query.series) : 'EQ';
+    const analysis = await getFullIpoAnalysis(req.params.symbol, series);
+    const pdfUrl = analysis?.sebiDrhp?.primaryFiling?.pdfUrl || null;
+    if (!pdfUrl) {
+      return res.json({
+        ok: true,
+        data: {
+          verified: false,
+          message: 'Direct SEBI DRHP/RHP PDF link was not listed for this issue; using InvestorGain/NSE DRHP reservation data.',
+          quotaAllocation: analysis?.quotaAllocation || null,
+        },
+      });
+    }
+    const parsedPdf = await extractDrhpDetailsFromPdfUrl(pdfUrl);
+    res.json({
+      ok: true,
+      data: {
+        verified: Boolean(parsedPdf && !parsedPdf.error),
+        ...parsedPdf,
+        quotaAllocation: analysis?.quotaAllocation || null,
+      },
+    });
+  } catch (err) {
+    res.status(500).json({ ok: false, error: err.message || 'SEBI PDF extraction failed' });
   }
 });
 
@@ -209,6 +244,17 @@ if (fs.existsSync(distDir)) {
   });
 }
 
+async function warmCaches() {
+  try {
+    await getMergedIpoList();
+    await getApplyOrNotByClosingDate();
+  } catch {
+    // non-fatal warm-up error
+  }
+}
+
 app.listen(PORT, HOST, () => {
   console.log(`IPO Analytics India listening at http://localhost:${PORT}`);
+  setTimeout(warmCaches, 150);
+  setInterval(warmCaches, 3 * 60 * 1000).unref();
 });

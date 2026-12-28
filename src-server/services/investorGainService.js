@@ -297,7 +297,7 @@ export async function fetchInvestorGainDetail(detailUrl) {
       /anchor\s+(?:book|portion|allocation)[^.]{0,120}?(\d+(?:\.\d+)?x|\d+(?:\.\d+)?\s*times)/i
     );
 
-    // 2. Parse Valuation & Pre/Post IPO EPS + P/E table + Peer Comparison
+    // 2. Parse Valuation, Issue Reservation (Retail %, HNI %, QIB %), Final Subscription (for past/closed IPOs), & Peer Comparison
     let epsPre = null;
     let epsPost = null;
     let pePre = null;
@@ -310,6 +310,19 @@ export async function fetchInvestorGainDetail(detailUrl) {
     const financials = [];
     const kpis = [];
 
+    const reservation = {
+      qibShares: null,
+      qibPct: null,
+      hniShares: null,
+      hniPct: null,
+      retailShares: null,
+      retailPct: null,
+      retailTotalIssuePct: null,
+      sebiTrackLabel: null,
+    };
+
+    let finalSubscription = null;
+
     $('table').each((_, tbl) => {
       const headers = $(tbl)
         .find('tr')
@@ -319,7 +332,64 @@ export async function fetchInvestorGainDetail(detailUrl) {
         .get();
       const hdrJoin = headers.join(' | ');
 
-      if (/Pre IPO/i.test(hdrJoin) && /Post IPO/i.test(hdrJoin)) {
+      if (/Investor Category/i.test(hdrJoin) && /Shares/i.test(hdrJoin) && reservation.retailPct === null) {
+        const hasNetCol = headers.some((h) => /Net Issue/i.test(h));
+        const pctColIdx = hasNetCol ? 2 : 2;
+        const totalPctColIdx = hasNetCol ? 3 : 2;
+        $(tbl)
+          .find('tr')
+          .slice(1)
+          .each((__, tr) => {
+            const c = $(tr)
+              .find('td, th')
+              .map((___, x) => $(x).text().replace(/\s+/g, ' ').trim())
+              .get();
+            if (c.length < 3) return;
+            const cat = c[0];
+            const shares = parseNumber(c[1]);
+            const pctVal = parseNumber(c[pctColIdx]);
+            const totalPctVal = parseNumber(c[totalPctColIdx]);
+
+            if (/^QIB$/i.test(cat)) {
+              reservation.qibShares = shares;
+              reservation.qibPct = pctVal;
+            } else if (/NII\s*\(HNI\)/i.test(cat)) {
+              reservation.hniShares = shares;
+              reservation.hniPct = pctVal;
+            } else if (/^Retail|^RII/i.test(cat)) {
+              reservation.retailShares = shares;
+              reservation.retailPct = pctVal;
+              reservation.retailTotalIssuePct = totalPctVal ?? pctVal;
+            }
+          });
+      } else if (/Day/i.test(hdrJoin) && /QIB/i.test(hdrJoin) && (/RII/i.test(hdrJoin) || /Retail/i.test(hdrJoin))) {
+        const colIdx = {
+          qib: headers.findIndex((h) => /^QIB$/i.test(h)),
+          nii: headers.findIndex((h) => /^NII$/i.test(h)),
+          snii: headers.findIndex((h) => /^S-NII$/i.test(h)),
+          bnii: headers.findIndex((h) => /^B-NII$/i.test(h)),
+          rii: headers.findIndex((h) => /^(RII|Retail)$/i.test(h)),
+          total: headers.findIndex((h) => /^Total$/i.test(h)),
+        };
+        const dayRows = $(tbl).find('tr').slice(1);
+        dayRows.each((__, tr) => {
+          const c = $(tr)
+            .find('td')
+            .map((___, x) => $(x).text().replace(/\s+/g, ' ').trim())
+            .get();
+          if (c.length < 4 || !/Day/i.test(c[0])) return;
+          finalSubscription = {
+            dayLabel: c[0],
+            asOfDate: c[1] || '',
+            qib: colIdx.qib >= 0 ? parseNumber(c[colIdx.qib]) : null,
+            nii: colIdx.nii >= 0 ? parseNumber(c[colIdx.nii]) : null,
+            sNii: colIdx.snii >= 0 ? parseNumber(c[colIdx.snii]) : null,
+            bNii: colIdx.bnii >= 0 ? parseNumber(c[colIdx.bnii]) : null,
+            retail: colIdx.rii >= 0 ? parseNumber(c[colIdx.rii]) : null,
+            total: colIdx.total >= 0 ? parseNumber(c[colIdx.total]) : null,
+          };
+        });
+      } else if (/Pre IPO/i.test(hdrJoin) && /Post IPO/i.test(hdrJoin)) {
         $(tbl)
           .find('tr')
           .slice(1)
@@ -391,6 +461,18 @@ export async function fetchInvestorGainDetail(detailUrl) {
       }
     });
 
+    if (reservation.retailPct !== null) {
+      if (reservation.retailPct >= 30 && reservation.retailPct <= 40) {
+        reservation.sebiTrackLabel = `${reservation.retailPct}% Retail (SEBI Reg 6(1))`;
+      } else if (reservation.retailPct >= 8 && reservation.retailPct <= 12) {
+        reservation.sebiTrackLabel = `${reservation.retailPct}% Retail (SEBI Reg 6(2))`;
+      } else if (reservation.retailPct >= 13 && reservation.retailPct <= 17) {
+        reservation.sebiTrackLabel = `${reservation.retailPct}% Retail Quota`;
+      } else {
+        reservation.sebiTrackLabel = `${reservation.retailPct}% Retail Quota`;
+      }
+    }
+
     const peerValues = peers.filter((p, idx) => idx > 0 && p.pe && p.pe > 0);
     const peerAvgPe = peerValues.length
       ? Number((peerValues.reduce((s, p) => s + p.pe, 0) / peerValues.length).toFixed(2))
@@ -399,10 +481,25 @@ export async function fetchInvestorGainDetail(detailUrl) {
     const ratingMatch = bodyText.match(/Rated\s*(\d+(?:\.\d+)?)\s*\/\s*5/i);
     const registrarMatch = rawHtml.match(/"registrar_email":"([^"]+)"/);
 
+    // Extract official SEBI DRHP/RHP page URLs and direct DRHP/RHP PDF links embedded in the page
+    const unescapedUrls = rawHtml.replace(/\\\//g, '/');
+    const sebiFilingUrls = [
+      ...new Set(unescapedUrls.match(/https?:\/\/www\.sebi\.gov\.in\/filings\/public-issues\/[^\s"'<>\\]+/gi) || []),
+    ];
+    const directProspectusPdfs = [
+      ...new Set(
+        unescapedUrls.match(/https?:\/\/[^\s"'<>\\]+(?:drhp|rhp|sebi_data|bseindia|nsearchives)[^\s"'<>\\]*\.pdf/gi) || []
+      ),
+    ];
+
     return {
       detailUrl,
       teamRatingText: ratingMatch ? `${ratingMatch[1]}/5` : null,
       registrarEmail: registrarMatch ? registrarMatch[1] : null,
+      reservation,
+      finalSubscription,
+      sebiFilingUrls,
+      directProspectusPdfs,
       anchorBook: {
         totalInvestors: anchorRows.length,
         totalSharesAllotted:

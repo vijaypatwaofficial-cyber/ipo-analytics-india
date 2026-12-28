@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { BarChart3, CheckSquare, LogOut, ShieldCheck, Smartphone, UserCheck } from 'lucide-react';
+import { BarChart3, CheckSquare, LogOut, Moon, ShieldCheck, Smartphone, Sun, UserCheck } from 'lucide-react';
 import {
   auth,
   fetchPublicIpoSnapshots,
@@ -16,6 +16,7 @@ import BatchAllotmentSection from './components/BatchAllotmentSection';
 import MobileApiDocsSection from './components/MobileApiDocsSection';
 
 export default function App() {
+  const [theme, setTheme] = useState('light');
   const [activeTab, setActiveTab] = useState('live');
   const [user, setUser] = useState(null);
   const [watchlist, setWatchlist] = useState([]);
@@ -28,10 +29,49 @@ export default function App() {
   const [loadingIpos, setLoadingIpos] = useState(true);
   const [ipoError, setIpoError] = useState('');
 
+  // Preloaded Apply-or-Not cache keyed by closeDate ('__DEFAULT__' for initial date)
+  const [applyGuideCache, setApplyGuideCache] = useState({});
+  const [activeApplyDate, setActiveApplyDate] = useState('');
+  const [loadingApplyDate, setLoadingApplyDate] = useState(false);
+  const [applyError, setApplyError] = useState('');
+
   const [selectedIpoDetail, setSelectedIpoDetail] = useState(null);
   const [detailLoading, setDetailLoading] = useState(false);
 
   const standaloneUrl = getStandaloneLocalhostUrl();
+
+  useEffect(() => {
+    document.documentElement.setAttribute('data-theme', theme);
+  }, [theme]);
+
+  const fetchApplyGuide = async (closeDate = '') => {
+    const cacheKey = closeDate || '__DEFAULT__';
+    if (applyGuideCache[cacheKey]) {
+      setActiveApplyDate(applyGuideCache[cacheKey].selectedClosingDate || closeDate);
+      return applyGuideCache[cacheKey];
+    }
+    setLoadingApplyDate(true);
+    setApplyError('');
+    try {
+      const q = closeDate ? `?closeDate=${encodeURIComponent(closeDate)}` : '';
+      const res = await fetch(`/api/v1/apply-guide${q}`);
+      const json = await res.json();
+      if (!json.ok) throw new Error(json.error || 'Failed to load Apply or Not guide');
+      const data = json.data;
+      setApplyGuideCache((prev) => ({
+        ...prev,
+        [cacheKey]: data,
+        [data.selectedClosingDate]: data,
+      }));
+      setActiveApplyDate(data.selectedClosingDate || closeDate);
+      return data;
+    } catch (err) {
+      setApplyError(err.message);
+      return null;
+    } finally {
+      setLoadingApplyDate(false);
+    }
+  };
 
   const loadIpos = async () => {
     setLoadingIpos(true);
@@ -51,6 +91,8 @@ export default function App() {
 
   useEffect(() => {
     loadIpos();
+    // Silently pre-warm Apply-or-Not section in background so tab switching is instant
+    fetchApplyGuide().catch(() => {});
   }, []);
 
   useEffect(() => {
@@ -154,6 +196,17 @@ export default function App() {
           </nav>
 
           <div className="auth-controls">
+            <button
+              type="button"
+              className="btn btn-sm"
+              onClick={() => setTheme((t) => (t === 'light' ? 'dark' : 'light'))}
+              title={theme === 'light' ? 'Switch to Dark Mode' : 'Switch to Light Mode'}
+              aria-label="Toggle Dark Mode"
+            >
+              {theme === 'light' ? <Moon size={14} /> : <Sun size={14} />}
+              {theme === 'light' ? 'Dark' : 'Light'}
+            </button>
+
             {user ? (
               <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                 <span className="badge badge-green">
@@ -187,13 +240,12 @@ export default function App() {
             </h1>
             <p>
               {activeTab === 'live' &&
-                'Live NSE open & upcoming issues, InvestorGain 🔥 ratings, and post-Dec-23 grey market consensus.'}
+                'Live NSE open, upcoming & closed issues, DRHP Retail Quota %, InvestorGain 🔥 ratings, and post-Dec-23 grey market consensus.'}
               {activeTab === 'apply' &&
-                'Separate per-IPO decision sections per closing date with QIB → HNI → Retail consolidated bids, Top-10 Anchor Investors, and SEBI DRHP P/E sensitivity.'}
+                'Separate per-IPO decision sections for any closing date (open, upcoming & past) with QIB → HNI → Retail bids, DRHP Retail %, Top-10 Anchor Investors, and SEBI DRHP P/E sensitivity.'}
               {activeTab === 'allotment' &&
                 'Unlimited PAN watchlist synced to your account with parallel registrar checks and estimated listing gains.'}
-              {activeTab === 'api' &&
-                'Clean JSON endpoints ready for web and mobile clients.'}
+              {activeTab === 'api' && 'Clean JSON endpoints ready for web and mobile clients.'}
             </p>
           </div>
         </div>
@@ -201,7 +253,7 @@ export default function App() {
         <div className="kpi-strip">
           <div className="kpi-box">
             <div className="kpi-label">Open IPOs (NSE)</div>
-            <div className="kpi-value mono" style={{ color: '#15803d' }}>
+            <div className="kpi-value mono" style={{ color: 'var(--green)' }}>
               {counts.open}
             </div>
             <div className="kpi-meta">Live QIB · HNI · Retail bids</div>
@@ -214,11 +266,11 @@ export default function App() {
           <div className="kpi-box">
             <div className="kpi-label">Closed / Allotment</div>
             <div className="kpi-value mono">{counts.closed}</div>
-            <div className="kpi-meta">{snapshotCount > 0 ? `${snapshotCount} archived analyses` : 'Ready for PAN check'}</div>
+            <div className="kpi-meta">{snapshotCount > 0 ? `${snapshotCount} archived analyses` : 'Past subscriptions & PAN checks'}</div>
           </div>
           <div className="kpi-box">
             <div className="kpi-label">Saved PAN Watchlist</div>
-            <div className="kpi-value mono" style={{ color: '#1d4ed8' }}>
+            <div className="kpi-value mono" style={{ color: 'var(--brand)' }}>
               {watchlist.length}
             </div>
             <div className="kpi-meta">Unlimited PANs supported</div>
@@ -243,7 +295,15 @@ export default function App() {
           />
         )}
 
-        {activeTab === 'apply' && <ApplyOrNotSection />}
+        {activeTab === 'apply' && (
+          <ApplyOrNotSection
+            guide={applyGuideCache[activeApplyDate] || applyGuideCache['__DEFAULT__'] || null}
+            selectedDate={activeApplyDate}
+            loading={loadingApplyDate}
+            error={applyError}
+            onSelectDate={fetchApplyGuide}
+          />
+        )}
 
         {activeTab === 'allotment' && (
           <BatchAllotmentSection
