@@ -1,0 +1,105 @@
+rules_version = '2';
+
+// Assumed Data Model:
+// - Collection panWatchlist (ID: auto) -> ownerId: string (immutable, == request.auth.uid), panNumber: string (regex ^[A-Z]{5}[0-9]{4}[A-Z]$, size == 10), label: string (1..60), applicantCategory: string (Retail|sNII|bNII), createdAt: string (<= 40)
+// - Collection allotmentHistory (ID: auto) -> ownerId: string (immutable, == request.auth.uid), ipoSymbol: string (1..32), companyName: string (1..160), registrarName: string (1..120), totalChecked: number (>= 0), allottedCount: number (>= 0), notAllottedCount: number (>= 0), notAppliedCount: number (>= 0), estimatedProfitPerLotInr: number, totalEstimatedProfitInr: number, latencyMs: number (>= 0), resultsJson: string (<= 20000), checkedAt: string (<= 40)
+// - Collection ipoSnapshots (ID: symbol) -> server-managed public IPO analytics snapshot written solely via Admin SDK
+//
+// Access Matrix:
+// - panWatchlist -> get/list: owner only; create: owner (ownerId == auth.uid + valid schema); update: owner (ownerId & createdAt immutable + valid schema); delete: owner
+// - allotmentHistory -> get/list: owner only; create: owner (ownerId == auth.uid + valid schema); update: denied (immutable audit log); delete: owner
+// - ipoSnapshots -> get/list: authenticated users; create/update/delete: denied from client (Admin SDK only)
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function hasRequiredFields(fields) {
+      return request.resource.data.keys().hasAll(fields);
+    }
+
+    function hasOnlyAllowedFields(fields) {
+      return request.resource.data.keys().hasOnly(fields);
+    }
+
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    function validStringLength(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isValidPanEntry(data) {
+      return hasRequiredFields(['ownerId', 'panNumber', 'label', 'applicantCategory', 'createdAt'])
+        && hasOnlyAllowedFields(['ownerId', 'panNumber', 'label', 'applicantCategory', 'createdAt'])
+        && validStringLength(data.ownerId, 1, 128)
+        && data.panNumber is string
+        && data.panNumber.size() == 10
+        && data.panNumber.matches('^[A-Z]{5}[0-9]{4}[A-Z]$')
+        && validStringLength(data.label, 1, 60)
+        && data.applicantCategory in ['Retail', 'sNII', 'bNII']
+        && validStringLength(data.createdAt, 1, 40);
+    }
+
+    function isValidAllotmentRecord(data) {
+      return hasRequiredFields([
+          'ownerId', 'ipoSymbol', 'companyName', 'registrarName',
+          'totalChecked', 'allottedCount', 'notAllottedCount', 'notAppliedCount',
+          'estimatedProfitPerLotInr', 'totalEstimatedProfitInr', 'latencyMs',
+          'resultsJson', 'checkedAt'
+        ])
+        && hasOnlyAllowedFields([
+          'ownerId', 'ipoSymbol', 'companyName', 'registrarName',
+          'totalChecked', 'allottedCount', 'notAllottedCount', 'notAppliedCount',
+          'estimatedProfitPerLotInr', 'totalEstimatedProfitInr', 'latencyMs',
+          'resultsJson', 'checkedAt'
+        ])
+        && validStringLength(data.ownerId, 1, 128)
+        && validStringLength(data.ipoSymbol, 1, 32)
+        && validStringLength(data.companyName, 1, 160)
+        && validStringLength(data.registrarName, 1, 120)
+        && data.totalChecked is number && data.totalChecked >= 0 && data.totalChecked <= 1000
+        && data.allottedCount is number && data.allottedCount >= 0 && data.allottedCount <= 1000
+        && data.notAllottedCount is number && data.notAllottedCount >= 0 && data.notAllottedCount <= 1000
+        && data.notAppliedCount is number && data.notAppliedCount >= 0 && data.notAppliedCount <= 1000
+        && data.estimatedProfitPerLotInr is number
+        && data.totalEstimatedProfitInr is number
+        && data.latencyMs is number && data.latencyMs >= 0
+        && validStringLength(data.resultsJson, 2, 20000)
+        && validStringLength(data.checkedAt, 1, 40);
+    }
+
+    match /panWatchlist/{entryId} {
+      allow get, list: if isAuthenticated() && resource.data.ownerId == request.auth.uid;
+      allow create: if isAuthenticated()
+        && request.resource.data.ownerId == request.auth.uid
+        && isValidPanEntry(request.resource.data);
+      allow update: if isAuthenticated()
+        && resource.data.ownerId == request.auth.uid
+        && areImmutableFieldsUnchanged(['ownerId', 'createdAt'])
+        && isValidPanEntry(request.resource.data);
+      allow delete: if isAuthenticated() && resource.data.ownerId == request.auth.uid;
+    }
+
+    match /allotmentHistory/{checkId} {
+      allow get, list: if isAuthenticated() && resource.data.ownerId == request.auth.uid;
+      allow create: if isAuthenticated()
+        && request.resource.data.ownerId == request.auth.uid
+        && isValidAllotmentRecord(request.resource.data);
+      allow update: if false;
+      allow delete: if isAuthenticated() && resource.data.ownerId == request.auth.uid;
+    }
+
+    match /ipoSnapshots/{symbol} {
+      allow get, list: if isAuthenticated();
+      allow create, update, delete: if false;
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

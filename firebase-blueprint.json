@@ -1,0 +1,183 @@
+{
+  "entities": {
+    "PanWatchlistEntry": {
+      "title": "PAN Watchlist Entry",
+      "description": "Saved user PAN card entry for unlimited batch IPO allotment checking.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the PAN watchlist owner",
+          "maxLength": 128
+        },
+        "panNumber": {
+          "type": "string",
+          "description": "Uppercase 10-character Indian PAN number",
+          "maxLength": 10,
+          "pattern": "^[A-Z]{5}[0-9]{4}[A-Z]$"
+        },
+        "label": {
+          "type": "string",
+          "description": "Applicant label or nickname (e.g., Self, Family)",
+          "maxLength": 60
+        },
+        "applicantCategory": {
+          "type": "string",
+          "description": "Default bidding category for this PAN",
+          "maxLength": 16,
+          "pattern": "^(Retail|sNII|bNII)$"
+        },
+        "createdAt": {
+          "type": "string",
+          "description": "ISO-8601 creation timestamp",
+          "maxLength": 40
+        }
+      },
+      "required": ["ownerId", "panNumber", "label", "applicantCategory", "createdAt"]
+    },
+    "AllotmentCheckRecord": {
+      "title": "Allotment Check Record",
+      "description": "Saved batch PAN allotment check output and estimated listing profit.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the user who ran the check",
+          "maxLength": 128
+        },
+        "ipoSymbol": {
+          "type": "string",
+          "description": "NSE symbol or registrar issue identifier",
+          "maxLength": 32
+        },
+        "companyName": {
+          "type": "string",
+          "description": "IPO company display name",
+          "maxLength": 160
+        },
+        "registrarName": {
+          "type": "string",
+          "description": "Registrar and Transfer Agent name",
+          "maxLength": 120
+        },
+        "totalChecked": {
+          "type": "number",
+          "description": "Total PAN count checked in this batch"
+        },
+        "allottedCount": {
+          "type": "number",
+          "description": "Number of PANs with shares allotted"
+        },
+        "notAllottedCount": {
+          "type": "number",
+          "description": "Number of PANs applied but not allotted"
+        },
+        "notAppliedCount": {
+          "type": "number",
+          "description": "Number of PANs with no application found"
+        },
+        "estimatedProfitPerLotInr": {
+          "type": "number",
+          "description": "Estimated profit per lot from top-10 GMP consensus"
+        },
+        "totalEstimatedProfitInr": {
+          "type": "number",
+          "description": "Total estimated profit across allotted PANs in INR"
+        },
+        "latencyMs": {
+          "type": "number",
+          "description": "Total batch execution time in milliseconds"
+        },
+        "resultsJson": {
+          "type": "string",
+          "description": "Serialized JSON summary of per-PAN allotment statuses",
+          "maxLength": 20000
+        },
+        "checkedAt": {
+          "type": "string",
+          "description": "ISO-8601 check timestamp",
+          "maxLength": 40
+        }
+      },
+      "required": [
+        "ownerId",
+        "ipoSymbol",
+        "companyName",
+        "registrarName",
+        "totalChecked",
+        "allottedCount",
+        "notAllottedCount",
+        "notAppliedCount",
+        "estimatedProfitPerLotInr",
+        "totalEstimatedProfitInr",
+        "latencyMs",
+        "resultsJson",
+        "checkedAt"
+      ]
+    },
+    "IpoAnalyticsSnapshot": {
+      "title": "IPO Analytics Snapshot",
+      "description": "Server-computed live IPO intelligence snapshot persisted from NSE, SEBI DRHP, InvestorGain, and GMP sources.",
+      "type": "object",
+      "properties": {
+        "symbol": {
+          "type": "string",
+          "description": "Unique IPO symbol key",
+          "maxLength": 32
+        },
+        "companyName": {
+          "type": "string",
+          "description": "Company legal name",
+          "maxLength": 160
+        },
+        "status": {
+          "type": "string",
+          "description": "Open, Upcoming, or Closed",
+          "maxLength": 24
+        },
+        "closeDate": {
+          "type": "string",
+          "description": "Issue close date string",
+          "maxLength": 32
+        },
+        "upperBand": {
+          "type": "number",
+          "description": "Upper price band in INR"
+        },
+        "avgGmpInr": {
+          "type": "number",
+          "description": "Consensus GMP across live sources in INR"
+        },
+        "fireRating": {
+          "type": "number",
+          "description": "InvestorGain fire rating count (0-5)"
+        },
+        "verdict": {
+          "type": "string",
+          "description": "Apply or Not recommendation verdict",
+          "maxLength": 60
+        },
+        "updatedAt": {
+          "type": "string",
+          "description": "ISO-8601 refresh timestamp",
+          "maxLength": 40
+        }
+      },
+      "required": ["symbol", "companyName", "status", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/panWatchlist/{entryId}": {
+      "schema": "PanWatchlistEntry",
+      "description": "User-owned unlimited PAN card watchlist for batch allotment tracking."
+    },
+    "/allotmentHistory/{checkId}": {
+      "schema": "AllotmentCheckRecord",
+      "description": "User-owned audit log of batch PAN allotment lookups and estimated profits."
+    },
+    "/ipoSnapshots/{symbol}": {
+      "schema": "IpoAnalyticsSnapshot",
+      "description": "Server-managed live IPO market and valuation snapshots (read-only to clients)."
+    }
+  }
+}
