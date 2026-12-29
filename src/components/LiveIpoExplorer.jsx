@@ -194,10 +194,21 @@ export default function LiveIpoExplorer({
                   ipo.status === 'Open' ? 'circle-open' : ipo.status === 'Closed' ? 'circle-closed' : 'circle-upcoming';
                 const hasQibRedFlag = ipo.qibQuotaPct !== null && ipo.qibQuotaPct !== undefined && ipo.qibQuotaPct < 50;
                 return (
-                  <tr key={ipo.symbol} className={rowClass}>
+                  <tr
+                    key={ipo.symbol}
+                    className={`${rowClass} ipo-row-interactive`}
+                    onClick={() => handleInspect(ipo)}
+                  >
                     <td>
                       <div className="badge-row">
-                        <button type="button" className="ipo-link" onClick={() => handleInspect(ipo)}>
+                        <button
+                          type="button"
+                          className="ipo-link"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleInspect(ipo);
+                          }}
+                        >
                           {ipo.companyName}
                         </button>
                         <span className="pill-board">{ipo.board === 'SME' ? 'SME' : 'IPO'}</span>

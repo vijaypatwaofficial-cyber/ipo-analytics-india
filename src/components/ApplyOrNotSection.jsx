@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   AlertTriangle,
   Building2,
@@ -8,20 +8,57 @@ import {
   ChevronUp,
   ExternalLink,
   FileText,
+  Layers,
   ShieldAlert,
   TrendingUp,
 } from 'lucide-react';
 
+function Range52Bar({ low52, high52, cmp }) {
+  if (low52 === null || low52 === undefined || high52 === null || high52 === undefined || high52 <= low52) {
+    return <span style={{ color: 'var(--ink-muted)', fontSize: 12 }}>52W range N/A</span>;
+  }
+  const hasCmp = cmp !== null && cmp !== undefined && Number.isFinite(Number(cmp));
+  const rawPct = hasCmp ? ((Number(cmp) - Number(low52)) / (Number(high52) - Number(low52))) * 100 : 50;
+  const clampedPct = Math.max(2, Math.min(98, Number(rawPct.toFixed(1))));
+
+  return (
+    <div
+      className="range52-wrap"
+      title={hasCmp ? `CMP ₹${cmp.toLocaleString('en-IN')} (${Math.round(rawPct)}% of 52W range)` : ''}
+    >
+      <div className="range52-labels">
+        <div>
+          <div className="range52-caption">52 week low</div>
+          <div className="range52-num">{Number(low52).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</div>
+        </div>
+        <div style={{ textAlign: 'right' }}>
+          <div className="range52-caption">52 week high</div>
+          <div className="range52-num">{Number(high52).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</div>
+        </div>
+      </div>
+      <div className="range52-track-wrap">
+        <div className="range52-track" />
+        {hasCmp && <div className="range52-pointer" style={{ left: `${clampedPct}%` }} />}
+      </div>
+    </div>
+  );
+}
+
 export default function ApplyOrNotSection({ guide, selectedDate, loading, error, onSelectDate }) {
   const [sensitivityMode, setSensitivityMode] = useState('gmp');
   const [boardFilter, setBoardFilter] = useState('All');
+  const [selectedSymbol, setSelectedSymbol] = useState('');
+  const [compareAll, setCompareAll] = useState(false);
   const [pdfVerifyMap, setPdfVerifyMap] = useState({});
   const [expandedQuotas, setExpandedQuotas] = useState({});
   const [customExitPctMap, setCustomExitPctMap] = useState({});
+  const [peerDataMap, setPeerDataMap] = useState({});
 
   const currentDate = selectedDate || guide?.selectedClosingDate || '';
 
   const handleDateChange = (d) => {
+    setCompareAll(false);
+    setSelectedSymbol('');
     onSelectDate(d);
   };
 
@@ -58,6 +95,33 @@ export default function ApplyOrNotSection({ guide, selectedDate, loading, error,
     boardFilter === 'All' ? true : s.summary?.board === boardFilter
   );
 
+  const effectiveSymbol = visibleSections.some((s) => s.summary?.symbol === selectedSymbol)
+    ? selectedSymbol
+    : visibleSections[0]?.summary?.symbol || '';
+
+  const displayedSections = compareAll
+    ? visibleSections
+    : visibleSections.filter((s) => s.summary?.symbol === effectiveSymbol);
+
+  // Lazy-fetch live Top 5 Peers + 6-Month Industry IPOs + 52W High/Low ONLY for rendered IPO(s)
+  useEffect(() => {
+    for (const sec of displayedSections) {
+      const sym = sec?.summary?.symbol;
+      const series = sec?.summary?.series || 'EQ';
+      if (!sym || peerDataMap[sym]) continue;
+      setPeerDataMap((prev) => ({ ...prev, [sym]: { loading: true, data: null, error: '' } }));
+      fetch(`/api/v1/ipos/${encodeURIComponent(sym)}/peers?series=${encodeURIComponent(series)}`)
+        .then((r) => r.json())
+        .then((json) => {
+          if (!json.ok) throw new Error(json.error || 'Failed to load peer quotes');
+          setPeerDataMap((prev) => ({ ...prev, [sym]: { loading: false, data: json.data, error: '' } }));
+        })
+        .catch((err) => {
+          setPeerDataMap((prev) => ({ ...prev, [sym]: { loading: false, data: null, error: err.message } }));
+        });
+    }
+  }, [displayedSections.map((s) => s.summary?.symbol).join(',')]);
+
   return (
     <div>
       <div className="surface surface-pad" style={{ marginBottom: 20 }}>
@@ -67,7 +131,7 @@ export default function ApplyOrNotSection({ guide, selectedDate, loading, error,
               Apply or Not — Closing-Date Decision Center
             </h2>
             <p style={{ margin: 0, fontSize: 13.5, color: 'var(--ink-secondary)' }}>
-              Separate full sections for every IPO closing on the selected date (open, upcoming &amp; past listed): QIB → HNI → Retail Consolidated &amp; Real Cut-Off subscriptions, DRHP Retail Portion %, Top-10 Anchor Investors &amp; GMP Scenario P/E vs Peers.
+              Choose a closing date and IPO to view QIB → HNI → Retail Consolidated &amp; Real Cut-Off subscriptions, Category % Red Flags, Top-10 Anchor Investors, GMP Scenario P/E vs Peers, and Top-5 Peers + 6-Month Industry IPO 52W High/Low tracking.
             </p>
           </div>
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, alignItems: 'center' }}>
@@ -134,19 +198,61 @@ export default function ApplyOrNotSection({ guide, selectedDate, loading, error,
           </div>
         )}
 
-        {guide?.multipleClosingSameDate && (
-          <div className="alert alert-info" style={{ marginTop: 14 }}>
-            <TrendingUp size={17} style={{ flexShrink: 0, marginTop: 2 }} />
-            <div>
-              <strong>{guide.ipoCountOnDate} IPOs close on {guide.selectedClosingDate}</strong> — rendered in separate dedicated analysis sections below so you can compare Institutional Anchor quality, DRHP Retail %, QIB demand, and post-listing P/E side by side.
+        {/* Choose Specific IPO Bar (replaces forced vertical stack, with optional Compare All toggle) */}
+        {visibleSections.length > 0 && (
+          <div
+            style={{
+              marginTop: 14,
+              paddingTop: 12,
+              borderTop: '1px solid var(--border)',
+              display: 'flex',
+              flexWrap: 'wrap',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              gap: 10,
+            }}
+          >
+            <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8 }}>
+              <span style={{ fontSize: 13, fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                <Layers size={15} /> Choose IPO ({visibleSections.length} closing {guide.selectedClosingDate}):
+              </span>
+              {visibleSections.map((sec) => {
+                const sym = sec.summary.symbol;
+                const isSelected = !compareAll && effectiveSymbol === sym;
+                const qibPct = sec.quotaAllocation?.qibQuotaPct;
+                const isRed = qibPct !== null && qibPct !== undefined && qibPct < 50;
+                return (
+                  <button
+                    key={sym}
+                    type="button"
+                    className={`chip ${isSelected ? 'active' : ''}`}
+                    onClick={() => {
+                      setCompareAll(false);
+                      setSelectedSymbol(sym);
+                    }}
+                  >
+                    {sec.summary.companyName} ({sec.summary.board})
+                    {isRed ? ` · 🚩 QIB ${qibPct}%` : ''}
+                  </button>
+                );
+              })}
             </div>
+            {visibleSections.length > 1 && (
+              <button
+                type="button"
+                className={`btn btn-sm ${compareAll ? 'btn-primary' : ''}`}
+                onClick={() => setCompareAll((c) => !c)}
+              >
+                {compareAll ? `Viewing All ${visibleSections.length}` : `Compare All (${visibleSections.length})`}
+              </button>
+            )}
           </div>
         )}
       </div>
 
       {loading && (
         <div className="surface surface-pad" style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-          <div className="spinner" /> Loading consolidated subscriptions, DRHP Retail %, Top-10 Anchors &amp; valuation for {currentDate || 'selected date'}...
+          <div className="spinner" /> Loading consolidated &amp; real subscriptions, DRHP quotas, Top-10 Anchors &amp; valuation for {currentDate || 'selected date'}...
         </div>
       )}
 
@@ -189,7 +295,7 @@ export default function ApplyOrNotSection({ guide, selectedDate, loading, error,
       )}
 
       {!loading &&
-        visibleSections.map((ipo, index) => {
+        displayedSections.map((ipo, index) => {
           const rec = ipo.valuation?.recommendation || {};
           const toneBadge =
             rec.verdictTone === 'apply'
@@ -202,6 +308,7 @@ export default function ApplyOrNotSection({ guide, selectedDate, loading, error,
           const val = ipo.valuation || {};
           const quota = ipo.quotaAllocation || {};
           const pdfVerify = pdfVerifyMap[ipo.summary.symbol];
+          const peerState = peerDataMap[ipo.summary.symbol];
 
           return (
             <section key={ipo.summary.symbol} className="ipo-decision-section" id={`apply-section-${ipo.summary.symbol}`}>
@@ -947,6 +1054,156 @@ export default function ApplyOrNotSection({ guide, selectedDate, loading, error,
                         </>
                       );
                     })()}
+                  </div>
+                )}
+              </div>
+
+              {/* Section 4: Top 5 Peers (P/E, CMP & 52W High/Low) + Prior 6-Month Listed Same-Industry IPOs */}
+              <div className="surface surface-pad" style={{ marginTop: 18 }}>
+                <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: 10, marginBottom: 12 }}>
+                  <h4 className="section-heading" style={{ margin: 0 }}>
+                    4. Top 5 Industry Peers &amp; Recent 6-Month Same-Industry IPOs
+                  </h4>
+                  {peerState?.data?.industryName && (
+                    <span className="badge badge-slate mono">
+                      Industry: {peerState.data.industryName}
+                      {peerState.data.sectorName && peerState.data.sectorName !== peerState.data.industryName
+                        ? ` (${peerState.data.sectorName})`
+                        : ''}
+                    </span>
+                  )}
+                </div>
+
+                {peerState?.loading && (
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '12px 0', fontSize: 13 }}>
+                    <div className="spinner" /> Fetching live CMP, Market P/E, 52-Week High/Low &amp; 6-month industry IPO history...
+                  </div>
+                )}
+
+                {peerState?.error && (
+                  <div className="alert alert-warning" style={{ marginBottom: 10 }}>
+                    Could not fetch live peer market quotes: {peerState.error}
+                  </div>
+                )}
+
+                {!peerState?.loading && peerState?.data && (
+                  <div style={{ display: 'grid', gap: 18 }}>
+                    {/* Sub-section 4A: Top 5 Peers */}
+                    <div>
+                      <div style={{ fontSize: 13, fontWeight: 700, marginBottom: 8, color: 'var(--ink-secondary)' }}>
+                        Top {peerState.data.top5Peers?.length || 0} Listed Peers (P/E · Live CMP · 52-Week Low / High Position)
+                      </div>
+                      {peerState.data.top5Peers?.length > 0 ? (
+                        <div className="table-wrap">
+                          <table className="data-table">
+                            <thead>
+                              <tr>
+                                <th>Peer Company Name</th>
+                                <th>P/E Valuation</th>
+                                <th>Current Market Price (CMP)</th>
+                                <th>52-Week High / Low Position</th>
+                              </tr>
+                            </thead>
+                            <tbody>
+                              {peerState.data.top5Peers.map((peer, pidx) => (
+                                <tr key={pidx}>
+                                  <td>
+                                    <div style={{ fontWeight: 600 }}>{peer.companyName}</div>
+                                    <div className="mono" style={{ fontSize: 11, color: 'var(--ink-muted)' }}>
+                                      {peer.symbol ? `${peer.symbol} · ` : ''}
+                                      {peer.sourceTag}
+                                    </div>
+                                  </td>
+                                  <td className="mono" style={{ fontWeight: 700 }}>
+                                    {peer.pe !== null && peer.pe !== undefined ? `${peer.pe}x` : '—'}
+                                    {peer.drhpPe && peer.drhpPe !== peer.pe && (
+                                      <div style={{ fontSize: 10.5, fontWeight: 400, color: 'var(--ink-muted)' }}>
+                                        DRHP P/E: {peer.drhpPe}x
+                                      </div>
+                                    )}
+                                  </td>
+                                  <td className="mono" style={{ fontWeight: 700, color: 'var(--brand)' }}>
+                                    {peer.cmp !== null && peer.cmp !== undefined
+                                      ? `₹${peer.cmp.toLocaleString('en-IN')}`
+                                      : '—'}
+                                  </td>
+                                  <td>
+                                    <Range52Bar low52={peer.low52} high52={peer.high52} cmp={peer.cmp} />
+                                  </td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                      ) : (
+                        <div className="alert alert-warning">
+                          No listed DRHP peers matched for this issue.
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Sub-section 4B: Same-Industry IPOs Listed in Prior 6 Months */}
+                    <div>
+                      <div style={{ fontSize: 13, fontWeight: 700, marginBottom: 8, color: 'var(--ink-secondary)' }}>
+                        Same-Industry IPOs Listed Within Prior 6 Months
+                      </div>
+                      {peerState.data.recent6mIndustryIpos?.length > 0 ? (
+                        <div className="table-wrap">
+                          <table className="data-table">
+                            <thead>
+                              <tr>
+                                <th>Recent IPO Company</th>
+                                <th>Listing Date</th>
+                                <th>Issue Price → CMP</th>
+                                <th>P/E Valuation</th>
+                                <th>52-Week High / Low Position</th>
+                              </tr>
+                            </thead>
+                            <tbody>
+                              {peerState.data.recent6mIndustryIpos.map((recent, ridx) => (
+                                <tr key={ridx}>
+                                  <td>
+                                    <div style={{ fontWeight: 600 }}>{recent.companyName}</div>
+                                    <div className="mono" style={{ fontSize: 11, color: 'var(--ink-muted)' }}>
+                                      {recent.symbol} · {recent.matchScope}
+                                    </div>
+                                  </td>
+                                  <td className="mono" style={{ fontSize: 12.5 }}>{recent.listingDate || '—'}</td>
+                                  <td className="mono">
+                                    <div>
+                                      {recent.issuePrice ? `₹${recent.issuePrice}` : '—'} →{' '}
+                                      <strong>{recent.cmp !== null ? `₹${recent.cmp.toLocaleString('en-IN')}` : '—'}</strong>
+                                    </div>
+                                    {recent.gainFromIssuePct !== null && (
+                                      <div
+                                        style={{
+                                          fontSize: 11.5,
+                                          fontWeight: 700,
+                                          color: recent.gainFromIssuePct >= 0 ? 'var(--green)' : 'var(--red)',
+                                        }}
+                                      >
+                                        {recent.gainFromIssuePct >= 0 ? '+' : ''}
+                                        {recent.gainFromIssuePct}% since issue
+                                      </div>
+                                    )}
+                                  </td>
+                                  <td className="mono" style={{ fontWeight: 700 }}>
+                                    {recent.pe !== null && recent.pe !== undefined ? `${recent.pe}x` : '—'}
+                                  </td>
+                                  <td>
+                                    <Range52Bar low52={recent.low52} high52={recent.high52} cmp={recent.cmp} />
+                                  </td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                      ) : (
+                        <div className="alert alert-info">
+                          No NSE Mainboard/SME IPO in {peerState.data.industryName || 'this exact industry'} listed within the 6 months prior to {ipo.summary.closeDate || 'this issue'}.
+                        </div>
+                      )}
+                    </div>
                   </div>
                 )}
               </div>

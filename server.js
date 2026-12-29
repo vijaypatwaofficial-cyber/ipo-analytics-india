@@ -4,6 +4,7 @@ import express from 'express';
 import {
   getApplyOrNotByClosingDate,
   getFullIpoAnalysis,
+  getIpoPeerMarketAnalysis,
   getMergedIpoList,
   getRegistrarDirectory,
 } from './src-server/services/ipoOrchestrator.js';
@@ -95,10 +96,21 @@ app.get('/api/v1/ipos', async (_req, res) => {
 app.get('/api/v1/ipos/:symbol', async (req, res) => {
   try {
     const series = req.query.series ? String(req.query.series) : 'EQ';
-    const data = await getFullIpoAnalysis(req.params.symbol, series);
+    const fast = req.query.fast === '1' || req.query.fast === 'true';
+    const data = await getFullIpoAnalysis(req.params.symbol, series, { fast });
     res.json({ ok: true, data });
   } catch (err) {
     res.status(500).json({ ok: false, error: err.message || 'Failed to fetch IPO analysis' });
+  }
+});
+
+app.get('/api/v1/ipos/:symbol/peers', async (req, res) => {
+  try {
+    const series = req.query.series ? String(req.query.series) : 'EQ';
+    const data = await getIpoPeerMarketAnalysis(req.params.symbol, series);
+    res.json({ ok: true, data });
+  } catch (err) {
+    res.status(500).json({ ok: false, error: err.message || 'Failed to fetch peer & 6-month industry data' });
   }
 });
 

@@ -16,7 +16,13 @@ import BatchAllotmentSection from './components/BatchAllotmentSection';
 import MobileApiDocsSection from './components/MobileApiDocsSection';
 
 export default function App() {
-  const [theme, setTheme] = useState('light');
+  const [theme, setTheme] = useState(() => {
+    try {
+      return localStorage.getItem('ipo_analytics_theme') || 'light';
+    } catch {
+      return 'light';
+    }
+  });
   const [activeTab, setActiveTab] = useState('live');
   const [user, setUser] = useState(null);
   const [watchlist, setWatchlist] = useState([]);
@@ -35,6 +41,7 @@ export default function App() {
   const [loadingApplyDate, setLoadingApplyDate] = useState(false);
   const [applyError, setApplyError] = useState('');
 
+  const [ipoDetailCache, setIpoDetailCache] = useState({});
   const [selectedIpoDetail, setSelectedIpoDetail] = useState(null);
   const [detailLoading, setDetailLoading] = useState(false);
 
@@ -42,6 +49,11 @@ export default function App() {
 
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme);
+    try {
+      localStorage.setItem('ipo_analytics_theme', theme);
+    } catch {
+      // ignore storage quota errors
+    }
   }, [theme]);
 
   const fetchApplyGuide = async (closeDate = '') => {
@@ -63,6 +75,16 @@ export default function App() {
         [cacheKey]: data,
         [data.selectedClosingDate]: data,
       }));
+      // Also mirror fetched full IPO analyses into ipoDetailCache so Inspect Bids opens in 0ms
+      if (Array.isArray(data?.sections) && data.sections.length) {
+        setIpoDetailCache((prev) => {
+          const next = { ...prev };
+          for (const sec of data.sections) {
+            if (sec?.summary?.symbol) next[sec.summary.symbol] = sec;
+          }
+          return next;
+        });
+      }
       setActiveApplyDate(data.selectedClosingDate || closeDate);
       return data;
     } catch (err) {
@@ -136,18 +158,38 @@ export default function App() {
   }, []);
 
   const handleInspectIpo = async (ipo) => {
+    const sym = String(ipo.symbol || '').toUpperCase();
+    // 1. Instant 0ms open if already cached in browser memory or preloaded Apply-or-Not
+    if (ipoDetailCache[sym]) {
+      setDetailLoading(false);
+      setSelectedIpoDetail(ipoDetailCache[sym]);
+      return;
+    }
+
+    // 2. Fast NSE + InvestorGain + global GMP call (~350-500ms) for immediate drawer render
     setDetailLoading(true);
     setSelectedIpoDetail(null);
+    const series = encodeURIComponent(ipo.series || 'EQ');
     try {
-      const res = await fetch(
-        `/api/v1/ipos/${encodeURIComponent(ipo.symbol)}?series=${encodeURIComponent(ipo.series || 'EQ')}`
-      );
+      const res = await fetch(`/api/v1/ipos/${encodeURIComponent(sym)}?series=${series}&fast=1`);
       const json = await res.json();
       if (!json.ok) throw new Error(json.error || 'Failed to inspect IPO');
       setSelectedIpoDetail(json.data);
+      setDetailLoading(false);
+      setIpoDetailCache((prev) => ({ ...prev, [sym]: json.data }));
+
+      // 3. Silently hydrate full SEBI DRHP links & extended GMP portals in the background
+      fetch(`/api/v1/ipos/${encodeURIComponent(sym)}?series=${series}`)
+        .then((r) => r.json())
+        .then((fullJson) => {
+          if (fullJson?.ok && fullJson.data) {
+            setIpoDetailCache((prev) => ({ ...prev, [sym]: fullJson.data }));
+            setSelectedIpoDetail((curr) => (curr?.summary?.symbol === sym ? fullJson.data : curr));
+          }
+        })
+        .catch(() => {});
     } catch (err) {
       setIpoError(err.message);
-    } finally {
       setDetailLoading(false);
     }
   };

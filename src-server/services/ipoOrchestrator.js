@@ -5,7 +5,8 @@ import {
   findInvestorGainEntry,
 } from './investorGainService.js';
 import { extractBasisFromNseRhpZip, findSebiOfferDocument } from './sebiDrhpService.js';
-import { getTop10GmpConsensus } from './gmpAggregatorService.js';
+import { fetchGlobalGmpBoard, getTop10GmpConsensus } from './gmpAggregatorService.js';
+import { getPeerAndRecentIpoAnalysis } from './peerMarketService.js';
 import { computeValuationAndVerdict } from './valuationService.js';
 import { detectRegistrarAdapter, fetchMufgCompanies } from './registrarService.js';
 import { persistIpoSnapshot, readRecentIpoSnapshots } from '../firebaseAdmin.js';
@@ -303,12 +304,16 @@ export async function getMergedIpoList() {
 
     const rawList = [...mergedMap.values()];
 
-    // Enrich with Top-10 Post-Dec-23 GMP consensus + DRHP Retail Quota % in parallel
+    // Pre-fetch global GMP board once across all portals before mapping 20+ IPOs
+    await fetchGlobalGmpBoard().catch(() => []);
+
+    // Enrich with global GMP consensus + DRHP Quota % in parallel (boardOnly avoids 100+ individual page fetches)
     const enriched = await Promise.all(
       rawList.map(async (item, idx) => {
-        const shouldFetchIgDetail = idx < 16 && Boolean(item.igDetailUrl);
+        const shouldFetchIgDetail =
+          (item.status === 'Open' || item.status === 'Upcoming' || idx < 10) && Boolean(item.igDetailUrl);
         const [gmp, igDetail] = await Promise.all([
-          getTop10GmpConsensus(item.companyName, item.upperBand, item.lotSize).catch(() => ({
+          getTop10GmpConsensus(item.companyName, item.upperBand, item.lotSize, { boardOnly: true }).catch(() => ({
             sourceCount: 0,
             sources: [],
             averageGmpInr: 0,
@@ -363,11 +368,14 @@ export async function getMergedIpoList() {
   return value;
 }
 
-export async function getFullIpoAnalysis(symbol, series = 'EQ') {
+export async function getFullIpoAnalysis(symbol, series = 'EQ', { fast = false } = {}) {
   const cleanSym = String(symbol || '').trim().toUpperCase();
   const cleanSeries = String(series || 'EQ').trim().toUpperCase();
+  const cacheKey = fast
+    ? `orchestrator:fast:${cleanSym}:${cleanSeries}`
+    : `orchestrator:full:${cleanSym}:${cleanSeries}`;
 
-  const { value } = await cachedFetchText(`orchestrator:full:${cleanSym}:${cleanSeries}`, 3 * 60 * 1000, async () => {
+  const { value } = await cachedFetchText(cacheKey, 3 * 60 * 1000, async () => {
     const { ipos } = await getMergedIpoList();
     const baseItem = ipos.find((x) => x.symbol === cleanSym) || {
       symbol: cleanSym,
@@ -378,35 +386,61 @@ export async function getFullIpoAnalysis(symbol, series = 'EQ') {
       lotSize: null,
     };
 
-    const [nseDetail, igEntry] = await Promise.all([
+    const igDetailPromise = baseItem.igDetailUrl
+      ? fetchInvestorGainDetail(baseItem.igDetailUrl)
+          .then((d) => ({ entry: { detailUrl: baseItem.igDetailUrl, fireRating: baseItem.fireRating, lotSize: baseItem.lotSize }, detail: d }))
+          .catch(() => ({ entry: null, detail: null }))
+      : findInvestorGainEntry(baseItem.companyName)
+          .then(async (entry) => ({
+            entry,
+            detail: entry?.detailUrl ? await fetchInvestorGainDetail(entry.detailUrl).catch(() => null) : null,
+          }))
+          .catch(() => ({ entry: null, detail: null }));
+
+    const [nseDetail, igPack, gmpPre] = await Promise.all([
       fetchNseIpoDetail(cleanSym, baseItem.series || cleanSeries).catch(() => null),
-      baseItem.igDetailUrl
-        ? Promise.resolve({
-            detailUrl: baseItem.igDetailUrl,
-            fireRating: baseItem.fireRating,
-            lotSize: baseItem.lotSize,
-          })
-        : findInvestorGainEntry(baseItem.companyName).catch(() => null),
+      igDetailPromise,
+      getTop10GmpConsensus(baseItem.companyName, baseItem.upperBand, baseItem.lotSize, { boardOnly: fast }).catch(() => null),
     ]);
 
+    const igEntry = igPack?.entry || null;
+    const igDetail = igPack?.detail || null;
     const effectiveUpperBand = nseDetail?.issueInfo?.upperBand ?? baseItem.upperBand ?? null;
     const effectiveLotSize = nseDetail?.issueInfo?.bidLot ?? baseItem.lotSize ?? igEntry?.lotSize ?? null;
 
-    const [igDetail, gmpData] = await Promise.all([
-      fetchInvestorGainDetail(igEntry?.detailUrl).catch(() => null),
-      getTop10GmpConsensus(baseItem.companyName, effectiveUpperBand, effectiveLotSize),
-    ]);
+    const gmpData =
+      gmpPre && effectiveUpperBand === baseItem.upperBand && effectiveLotSize === baseItem.lotSize
+        ? gmpPre
+        : await getTop10GmpConsensus(baseItem.companyName, effectiveUpperBand, effectiveLotSize, { boardOnly: fast });
 
-    const sebiDoc = await findSebiOfferDocument(
-      baseItem.companyName,
-      igDetail?.sebiFilingUrls || [],
-      igDetail?.directProspectusPdfs || []
-    ).catch(() => ({
-      matched: false,
-      sourceWebsite: 'https://www.sebi.gov.in/filings/public-issues.html',
-      primaryFiling: null,
-      relatedFilings: [],
-    }));
+    const directPdf = igDetail?.directProspectusPdfs?.[0] || null;
+    const directSebiPage = igDetail?.sebiFilingUrls?.[0] || null;
+    const sebiDoc = fast
+      ? {
+          matched: Boolean(directPdf || directSebiPage),
+          sourceWebsite: 'https://www.sebi.gov.in/filings/public-issues.html',
+          primaryFiling:
+            directPdf || directSebiPage
+              ? {
+                  docType: 'DRHP',
+                  date: '',
+                  title: `${baseItem.companyName} DRHP`,
+                  pageUrl: directSebiPage,
+                  pdfUrl: directPdf,
+                }
+              : null,
+          relatedFilings: [],
+        }
+      : await findSebiOfferDocument(
+          baseItem.companyName,
+          igDetail?.sebiFilingUrls || [],
+          igDetail?.directProspectusPdfs || []
+        ).catch(() => ({
+          matched: false,
+          sourceWebsite: 'https://www.sebi.gov.in/filings/public-issues.html',
+          primaryFiling: null,
+          relatedFilings: [],
+        }));
 
     // Use NSE live consolidated bidding when populated; otherwise use InvestorGain final Day-N exchange subscription (essential for Closed / Past IPOs!)
     const nseQuotas = nseDetail?.bidding?.orderedQuotas || [];
@@ -431,11 +465,8 @@ export async function getFullIpoAnalysis(symbol, series = 'EQ') {
           : `${retailQuotaPct}% Retail Quota`
         : null);
 
-    // Only extract from NSE RHP ZIP when structured EPS is completely missing
-    let rhpBasis = null;
-    if (!igDetail?.valuationMetrics?.epsPost && !igDetail?.valuationMetrics?.epsPre && nseDetail?.issueInfo?.rhpZipUrl) {
-      rhpBasis = await extractBasisFromNseRhpZip(nseDetail.issueInfo.rhpZipUrl).catch(() => null);
-    }
+    // Skip heavy synchronous NSE RHP ZIP downloads; on-demand /drhp-verify handles direct SEBI PDF verification
+    const rhpBasis = null;
 
     const enrichedIgDetail = igDetail
       ? { ...igDetail, fireRating: igEntry?.fireRating ?? baseItem.fireRating ?? 0 }
@@ -612,4 +643,21 @@ export async function getRegistrarDirectory() {
     ipoDirectory: ipos,
     fetchedAt: new Date().toISOString(),
   };
+}
+
+export async function getIpoPeerMarketAnalysis(symbol, series = 'EQ') {
+  const cleanSym = String(symbol || '').trim().toUpperCase();
+  const cleanSeries = String(series || 'EQ').trim().toUpperCase();
+
+  const { value } = await cachedFetchText(`orchestrator:peers:${cleanSym}:${cleanSeries}`, 10 * 60 * 1000, async () => {
+    const quick = await getFullIpoAnalysis(cleanSym, cleanSeries, { fast: true });
+    return getPeerAndRecentIpoAnalysis({
+      companyName: quick?.summary?.companyName || cleanSym,
+      symbol: cleanSym,
+      drhpPeers: quick?.valuation?.peers || [],
+      closeDate: quick?.summary?.closeDate || '',
+    });
+  });
+
+  return value;
 }

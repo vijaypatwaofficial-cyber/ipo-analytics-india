@@ -16,7 +16,7 @@ function parseGmpRupees(raw = '') {
 }
 
 async function scrapeIpMaster() {
-  const res = await fetchWithTimeout('https://ipomaster.net/ipo-gmp', {}, 8000);
+  const res = await fetchWithTimeout('https://ipomaster.net/ipo-gmp', {}, 2500);
   if (!res.ok) return [];
   const $ = cheerio.load(await res.text());
   const rows = [];
@@ -28,14 +28,14 @@ async function scrapeIpMaster() {
     const gmpPct = parseNumber($(tds[2]).text());
     const estListing = parseGmpRupees($(tds[3]).text());
     if (name && gmpInr !== null) {
-      rows.push({ sourceName: 'IPO Master', url: 'https://ipomaster.net/ipo-gmp', name, gmpInr, gmpPct, estListing, updatedText: '28 Dec 2026' });
+      rows.push({ sourceName: 'IPO Master', url: 'https://ipomaster.net/ipo-gmp', name, gmpInr, gmpPct, estListing, updatedText: 'Live' });
     }
   });
   return rows;
 }
 
 async function scrapeAlphave() {
-  const res = await fetchWithTimeout('https://www.alphave.in/ipo', {}, 8000);
+  const res = await fetchWithTimeout('https://www.alphave.in/ipo', {}, 2500);
   if (!res.ok) return [];
   const $ = cheerio.load(await res.text());
   const rows = [];
@@ -55,7 +55,7 @@ async function scrapeAlphave() {
         gmpInr,
         gmpPct: pctMatch ? Number(pctMatch[1].replace(/\s+/g, '')) : null,
         estListing: null,
-        updatedText: 'Live (Post-Dec 23)',
+        updatedText: 'Live',
       });
     }
   });
@@ -63,7 +63,7 @@ async function scrapeAlphave() {
 }
 
 async function scrapeAlfaFinder() {
-  const res = await fetchWithTimeout('https://alfafinder.com/market/ipo/gmp/', {}, 8000);
+  const res = await fetchWithTimeout('https://alfafinder.com/market/ipo/gmp/', {}, 2500);
   if (!res.ok) return [];
   const $ = cheerio.load(await res.text());
   const rows = [];
@@ -83,7 +83,7 @@ async function scrapeAlfaFinder() {
         gmpInr,
         gmpPct: pctMatch ? Number(pctMatch[1]) : null,
         estListing,
-        updatedText: '28 Dec 2026',
+        updatedText: 'Live',
       });
     }
   });
@@ -91,7 +91,7 @@ async function scrapeAlfaFinder() {
 }
 
 async function scrapeIpoMarket() {
-  const res = await fetchWithTimeout('https://www.ipomarket.in/gmp', {}, 8000);
+  const res = await fetchWithTimeout('https://www.ipomarket.in/gmp', {}, 2500);
   if (!res.ok) return [];
   const $ = cheerio.load(await res.text());
   const rows = [];
@@ -103,7 +103,7 @@ async function scrapeIpoMarket() {
     const gmpInr = parseGmpRupees(gmpCell);
     const gmpPct = parseNumber($(tds[4]).text());
     const estListing = parseGmpRupees($(tds[5]).text());
-    const dateNote = gmpCell.match(/as of\s+([^,]+)/i)?.[1] || 'Post-Dec 23';
+    const dateNote = gmpCell.match(/as of\s+([^,]+)/i)?.[1] || 'Live';
     if (name && gmpInr !== null) {
       rows.push({
         sourceName: 'IPO Market',
@@ -120,7 +120,7 @@ async function scrapeIpoMarket() {
 }
 
 async function scrapeIpo360() {
-  const res = await fetchWithTimeout('https://www.ipo360.in/', {}, 8000);
+  const res = await fetchWithTimeout('https://www.ipo360.in/', {}, 2500);
   if (!res.ok) return [];
   const $ = cheerio.load(await res.text());
   const rows = [];
@@ -130,7 +130,7 @@ async function scrapeIpo360() {
     if (gmpM) {
       const name = cleanName(gmpM[1]);
       if (name) {
-        rows.push({ sourceName: 'IPO360', url: 'https://www.ipo360.in/', name, gmpInr: Number(gmpM[2]), gmpPct: null, estListing: null, updatedText: '28 Dec 2026' });
+        rows.push({ sourceName: 'IPO360', url: 'https://www.ipo360.in/', name, gmpInr: Number(gmpM[2]), gmpPct: null, estListing: null, updatedText: 'Live' });
       }
     }
   });
@@ -138,7 +138,7 @@ async function scrapeIpo360() {
 }
 
 async function scrapeIpoView() {
-  const res = await fetchWithTimeout('https://ipoview.in/', {}, 8000);
+  const res = await fetchWithTimeout('https://ipoview.in/', {}, 2500);
   if (!res.ok) return [];
   const html = await res.text();
   const $ = cheerio.load(html);
@@ -155,7 +155,7 @@ async function scrapeIpoView() {
         gmpInr: Number(mGmp[1]),
         gmpPct: null,
         estListing: null,
-        updatedText: '28 Dec 2026',
+        updatedText: 'Live',
       });
     }
   });
@@ -163,7 +163,7 @@ async function scrapeIpoView() {
 }
 
 async function scrapeIpo4U() {
-  const res = await fetchWithTimeout('https://www.ipo4u.in/ipo-grey-market', {}, 8000);
+  const res = await fetchWithTimeout('https://www.ipo4u.in/ipo-grey-market', {}, 2500);
   if (!res.ok) return [];
   const $ = cheerio.load(await res.text());
   const rows = [];
@@ -174,7 +174,7 @@ async function scrapeIpo4U() {
     const gmpInr = parseGmpRupees($(tds[1]).text());
     const estListing = parseGmpRupees($(tds[3]).text());
     if (name && gmpInr !== null) {
-      rows.push({ sourceName: 'IPO4U', url: 'https://www.ipo4u.in/ipo-grey-market', name, gmpInr, gmpPct: null, estListing, updatedText: '28 Dec 2026' });
+      rows.push({ sourceName: 'IPO4U', url: 'https://www.ipo4u.in/ipo-grey-market', name, gmpInr, gmpPct: null, estListing, updatedText: 'Live' });
     }
   });
   return rows;
@@ -182,7 +182,7 @@ async function scrapeIpo4U() {
 
 async function scrapeTheIpoList(slugCandidate) {
   if (!slugCandidate) return [];
-  const res = await fetchWithTimeout(`https://theipolist.in/ipo-details/${slugCandidate}`, {}, 7000);
+  const res = await fetchWithTimeout(`https://theipolist.in/ipo-details/${slugCandidate}`, {}, 3500);
   if (!res.ok) return [];
   const html = await res.text();
   const titleMatch = html.match(/<title[^>]*>([^<]+)<\/title>/i)?.[1] || '';
@@ -196,13 +196,13 @@ async function scrapeTheIpoList(slugCandidate) {
       gmpInr: Number(m[2]),
       gmpPct: Number(m[3]),
       estListing: null,
-      updatedText: '28 Dec 2026',
+      updatedText: 'Live',
     },
   ];
 }
 
 async function scrapeIpoWatch() {
-  const res = await fetchWithTimeout('https://ipowatch.in/ipo-grey-market-premium-latest-ipo-gmp/', {}, 8000);
+  const res = await fetchWithTimeout('https://ipowatch.in/ipo-grey-market-premium-latest-ipo-gmp/', {}, 2500);
   if (!res.ok) return [];
   const $ = cheerio.load(await res.text());
   const rows = [];
@@ -220,7 +220,7 @@ async function scrapeIpoWatch() {
         gmpInr: Number(gmpM[1]),
         gmpPct: null,
         estListing: null,
-        updatedText: 'Post-Dec 23',
+        updatedText: 'Live',
       });
     }
   });
@@ -231,7 +231,7 @@ async function scrapeIpoMasterIndividual(slugCandidate) {
   if (!slugCandidate) return [];
   for (const suffix of [`${slugCandidate}-ipo/gmp`, `${slugCandidate}/gmp`]) {
     try {
-      const res = await fetchWithTimeout(`https://ipomaster.net/ipo/${suffix}`, {}, 6000);
+      const res = await fetchWithTimeout(`https://ipomaster.net/ipo/${suffix}`, {}, 3500);
       if (!res.ok) continue;
       const html = await res.text();
       const m = html.match(/IPO GMP is ₹(\d+(?:\.\d+)?)\s*\(\+?(\d+(?:\.\d+)?)%/i);
@@ -244,7 +244,7 @@ async function scrapeIpoMasterIndividual(slugCandidate) {
             gmpInr: Number(m[1]),
             gmpPct: Number(m[2]),
             estListing: null,
-            updatedText: '28 Dec 2026',
+            updatedText: 'Live',
           },
         ];
       }
@@ -255,7 +255,7 @@ async function scrapeIpoMasterIndividual(slugCandidate) {
   return [];
 }
 
-async function fetchGlobalGmpBoard() {
+export async function fetchGlobalGmpBoard() {
   const { value } = await cachedFetchText('gmp:global-board-v1', 4 * 60 * 1000, async () => {
     const scrapers = [
       scrapeIpMaster(),
@@ -282,7 +282,7 @@ async function fetchGlobalGmpBoard() {
 async function scrapeAlphaveIndividual(slugCandidate) {
   if (!slugCandidate) return [];
   try {
-    const res = await fetchWithTimeout(`https://www.alphave.in/ipo/${slugCandidate}/gmp`, {}, 6000);
+    const res = await fetchWithTimeout(`https://www.alphave.in/ipo/${slugCandidate}/gmp`, {}, 3200);
     if (!res.ok) return [];
     const html = await res.text();
     const m = html.match(/grey market premium[^₹]{0,40}₹\s*(-?\d+(?:\.\d+)?)/i);
@@ -306,7 +306,7 @@ async function scrapeAlphaveIndividual(slugCandidate) {
 async function scrapeIpo4uIndividual(slugCandidate) {
   if (!slugCandidate) return [];
   try {
-    const res = await fetchWithTimeout(`https://www.ipo4u.in/ipo-grey-market/${slugCandidate}-gmp`, {}, 6000);
+    const res = await fetchWithTimeout(`https://www.ipo4u.in/ipo-grey-market/${slugCandidate}-gmp`, {}, 3200);
     if (!res.ok) return [];
     const html = await res.text();
     const m = html.match(/latest[^₹]{0,40}GMP[^₹]{0,30}₹\s*(-?\d+(?:\.\d+)?)/i);
@@ -331,7 +331,7 @@ async function scrapeIpo360Individual(slugCandidate) {
   if (!slugCandidate) return [];
   for (const s of [`${slugCandidate}-limited-ipo`, `${slugCandidate}-ipo`]) {
     try {
-      const res = await fetchWithTimeout(`https://www.ipo360.in/company/${s}`, {}, 6000);
+      const res = await fetchWithTimeout(`https://www.ipo360.in/company/${s}`, {}, 3200);
       if (!res.ok) continue;
       const html = await res.text();
       const m = html.match(/GMP\s*\(?₹\s*(-?\d+(?:\.\d+)?)/i);
@@ -355,32 +355,37 @@ async function scrapeIpo360Individual(slugCandidate) {
   return [];
 }
 
-export async function getTop10GmpConsensus(companyName, upperBand = null, lotSize = null) {
+export async function getTop10GmpConsensus(companyName, upperBand = null, lotSize = null, { boardOnly = false } = {}) {
   const slug = cleanName(companyName)
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-|-$/g, '');
 
-  const [globalQuotes, listQuotes, masterSub, alphaveSub, ipo4uSub, ipo360Sub] = await Promise.all([
-    fetchGlobalGmpBoard(),
-    cachedFetchText(`gmp:theipolist:${slug}`, 5 * 60 * 1000, () => scrapeTheIpoList(slug))
-      .then((r) => r.value)
-      .catch(() => []),
-    cachedFetchText(`gmp:ipomaster-sub:${slug}`, 5 * 60 * 1000, () => scrapeIpoMasterIndividual(slug))
-      .then((r) => r.value)
-      .catch(() => []),
-    cachedFetchText(`gmp:alphave-sub:${slug}`, 5 * 60 * 1000, () => scrapeAlphaveIndividual(slug))
-      .then((r) => r.value)
-      .catch(() => []),
-    cachedFetchText(`gmp:ipo4u-sub:${slug}`, 5 * 60 * 1000, () => scrapeIpo4uIndividual(slug))
-      .then((r) => r.value)
-      .catch(() => []),
-    cachedFetchText(`gmp:ipo360-sub:${slug}`, 5 * 60 * 1000, () => scrapeIpo360Individual(slug))
-      .then((r) => r.value)
-      .catch(() => []),
-  ]);
+  const globalQuotes = await fetchGlobalGmpBoard();
+  let extraQuotes = [];
 
-  const combined = [...globalQuotes, ...listQuotes, ...masterSub, ...alphaveSub, ...ipo4uSub, ...ipo360Sub];
+  if (!boardOnly) {
+    const settled = await Promise.all([
+      cachedFetchText(`gmp:theipolist:${slug}`, 5 * 60 * 1000, () => scrapeTheIpoList(slug))
+        .then((r) => r.value)
+        .catch(() => []),
+      cachedFetchText(`gmp:ipomaster-sub:${slug}`, 5 * 60 * 1000, () => scrapeIpoMasterIndividual(slug))
+        .then((r) => r.value)
+        .catch(() => []),
+      cachedFetchText(`gmp:alphave-sub:${slug}`, 5 * 60 * 1000, () => scrapeAlphaveIndividual(slug))
+        .then((r) => r.value)
+        .catch(() => []),
+      cachedFetchText(`gmp:ipo4u-sub:${slug}`, 5 * 60 * 1000, () => scrapeIpo4uIndividual(slug))
+        .then((r) => r.value)
+        .catch(() => []),
+      cachedFetchText(`gmp:ipo360-sub:${slug}`, 5 * 60 * 1000, () => scrapeIpo360Individual(slug))
+        .then((r) => r.value)
+        .catch(() => []),
+    ]);
+    extraQuotes = settled.flat();
+  }
+
+  const combined = [...globalQuotes, ...extraQuotes];
   const bySource = new Map();
 
   for (const q of combined) {
