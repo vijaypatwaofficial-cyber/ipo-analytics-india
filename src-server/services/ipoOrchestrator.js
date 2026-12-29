@@ -57,55 +57,69 @@ function parseSortableDate(d = '') {
   return Date.UTC(Number(m[3]), monIdx, Number(m[1]));
 }
 
-function buildFallbackBiddingFromIg(igDetail) {
+function buildFallbackBiddingFromIg(igDetail, nseBidding = null, status = 'Open') {
   const sub = igDetail?.finalSubscription;
   const res = igDetail?.reservation || {};
   if (!sub) return null;
 
+  const realSummary = nseBidding?.realBiddingSummary?.available ? nseBidding.realBiddingSummary : null;
+  const validRatio = realSummary?.priceBidValidRatio ?? 1;
+  const findNseQ = (k) => (nseBidding?.orderedQuotas || []).find((x) => x.key === k) || null;
+
+  const buildQuota = (key, label, offered, times, fallbackSubs = []) => {
+    const nseQ = findNseQ(key);
+    const mergedSubs =
+      nseQ?.subCategories?.length > 0 && nseQ.subCategories.some((s) => (s.sharesBid || 0) > 0)
+        ? nseQ.subCategories
+        : fallbackSubs.map((s) =>
+            realSummary && s.timesSubscribed !== null && s.timesSubscribed !== undefined
+              ? { ...s, realTimesSubscribed: Number((s.timesSubscribed * validRatio).toFixed(2)) }
+              : s
+          );
+    const sharesBid = nseQ?.sharesBid || null;
+    const realTimes =
+      realSummary && times !== null && times !== undefined ? Number((times * validRatio).toFixed(2)) : null;
+    const realSharesBid = realSummary && sharesBid ? Math.round(sharesBid * validRatio) : null;
+    return {
+      key,
+      label,
+      sharesOffered: offered || nseQ?.sharesOffered || null,
+      sharesBid,
+      timesSubscribed: times ?? 0,
+      realTimesSubscribed: realTimes,
+      realSharesBid,
+      exactCutOffTimes: null,
+      exactCutOffSharesBid: null,
+      subCategories: mergedSubs,
+    };
+  };
+
   return {
     isConsolidated: true,
-    sourceLabel: `Exchange Final Subscription (${sub.dayLabel}${sub.asOfDate ? ` · ${sub.asOfDate}` : ''})`,
+    sourceLabel: `Exchange Subscription (${sub.dayLabel}${sub.asOfDate ? ` · ${sub.asOfDate}` : ''})`,
     orderedQuotas: [
-      {
-        key: 'qib',
-        label: 'QIBs (Qualified Institutional Buyers)',
-        sharesOffered: res.qibShares || null,
-        sharesBid: null,
-        timesSubscribed: sub.qib ?? 0,
-        subCategories: [],
-      },
-      {
-        key: 'hni',
-        label: 'HNIs / NIIs (Non-Institutional Investors)',
-        sharesOffered: res.hniShares || null,
-        sharesBid: null,
-        timesSubscribed: sub.nii ?? 0,
-        subCategories: [
-          sub.bNii !== null ? { shortLabel: 'bNII (> ₹10 Lakh)', timesSubscribed: sub.bNii, sharesBid: null } : null,
-          sub.sNii !== null ? { shortLabel: 'sNII (₹2L – ₹10L)', timesSubscribed: sub.sNii, sharesBid: null } : null,
-        ].filter(Boolean),
-      },
-      {
-        key: 'retail',
-        label: 'Retail (Retail Individual Investors)',
-        sharesOffered: res.retailShares || null,
-        sharesBid: null,
-        timesSubscribed: sub.retail ?? 0,
-        subCategories: [],
-      },
+      buildQuota('qib', 'QIBs (Qualified Institutional Buyers)', res.qibShares, sub.qib, []),
+      buildQuota('hni', 'HNIs / NIIs (Non-Institutional Investors)', res.hniShares, sub.nii, [
+        sub.bNii !== null ? { shortLabel: 'bNII (> ₹10 Lakh)', timesSubscribed: sub.bNii, sharesBid: null } : null,
+        sub.sNii !== null ? { shortLabel: 'sNII (₹2L – ₹10L)', timesSubscribed: sub.sNii, sharesBid: null } : null,
+      ].filter(Boolean)),
+      buildQuota('retail', 'Retail (Retail Individual Investors)', res.retailShares, sub.retail, []),
     ],
     total: {
       category: 'Total',
       sharesOffered: null,
-      sharesBid: null,
+      sharesBid: realSummary?.totalGraphBids || null,
       timesSubscribed: sub.total ?? 0,
-      realTimesSubscribed: null,
-      realSharesBid: null,
-      rejectedBelowCutoffBids: 0,
+      realTimesSubscribed: realSummary?.totalRealTimes ?? null,
+      realSharesBid: realSummary?.exactTotalValidBids ?? null,
+      rejectedBelowCutoffBids: realSummary?.rejectedBelowCutoffBids ?? 0,
     },
-    realBiddingSummary: {
+    realBiddingSummary: realSummary || {
       available: false,
-      reason: 'Exchange price-band cut-off distribution archived after IPO closure',
+      reason:
+        status === 'Closed'
+          ? 'Exchange price-band cut-off distribution archived after IPO closure'
+          : 'Exchange price-band cut-off distribution pending live update',
     },
   };
 }
@@ -394,7 +408,7 @@ export async function getFullIpoAnalysis(symbol, series = 'EQ') {
     const nseHasBids = nseQuotas.some((q) => (q.timesSubscribed || 0) > 0 || (q.sharesOffered || 0) > 0);
     const effectiveBidding = nseHasBids
       ? nseDetail.bidding
-      : buildFallbackBiddingFromIg(igDetail) || nseDetail?.bidding || null;
+      : buildFallbackBiddingFromIg(igDetail, nseDetail?.bidding, baseItem.status) || nseDetail?.bidding || null;
 
     // Resolve Retail Portion % (35% vs 15% vs 10%) from DRHP Reservation Table -> NSE activeCat fallback
     const igRes = igDetail?.reservation || {};
