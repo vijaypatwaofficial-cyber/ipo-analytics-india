@@ -37,18 +37,18 @@ function decodeHtmlEntities(str = '') {
     .replace(/&#39;/gi, "'");
 }
 
-function httpsGetJson(url, extraHeaders = {}, maxRedirects = 4) {
+function httpsGetJson(url, extraHeaders = {}, maxRedirects = 4, timeoutMs = 3200) {
   return new Promise((resolve, reject) => {
     const req = https.get(
       url,
-      { timeout: 6500, headers: { ...BROWSER_HEADERS, Connection: 'close', ...extraHeaders } },
+      { timeout: timeoutMs, headers: { ...BROWSER_HEADERS, Connection: 'close', ...extraHeaders } },
       (res) => {
         if ([301, 302, 303, 307, 308].includes(res.statusCode) && res.headers.location && maxRedirects > 0) {
           res.resume();
           const next = res.headers.location.startsWith('http')
             ? res.headers.location
             : new URL(res.headers.location, url).toString();
-          resolve(httpsGetJson(next, extraHeaders, maxRedirects - 1));
+          resolve(httpsGetJson(next, extraHeaders, maxRedirects - 1, timeoutMs));
           return;
         }
         let body = '';
@@ -64,19 +64,69 @@ function httpsGetJson(url, extraHeaders = {}, maxRedirects = 4) {
   });
 }
 
-async function fetchNseRecentPastIssues() {
-  const { value } = await cachedFetchText('nse:all-past-issues-raw', 30 * 60 * 1000, async () => {
-    const init = await httpsGetJson('https://www.nseindia.com/market-data/all-upcoming-issues-ipo', {
-      Accept: 'text/html,application/xhtml+xml,*/*',
-    }).catch(() => null);
-    const cookies = (init?.headers?.['set-cookie'] || []).map((x) => x.split(';')[0]).join('; ');
-    const res = await httpsGetJson('https://www.nseindia.com/api/public-past-issues', {
-      Accept: 'application/json,text/plain,*/*',
-      Referer: 'https://www.nseindia.com/market-data/all-upcoming-issues-ipo',
-      ...(cookies ? { Cookie: cookies } : {}),
+async function fetchChittorgarhPastIssues() {
+  const now = new Date();
+  const yr = now.getUTCFullYear();
+  const mo = now.getUTCMonth() + 1;
+  const fyStart = mo >= 4 ? yr : yr - 1;
+  const fy = `${fyStart}-${String(fyStart + 1).slice(-2)}`;
+  const url = `https://webnodejs.chittorgarh.com/cloud/report/data-read/82/1/${mo}/${yr}/${fy}/0/all`;
+  const res = await fetchWithTimeout(
+    url,
+    { headers: { Referer: 'https://www.chittorgarh.com/', Origin: 'https://www.chittorgarh.com' } },
+    5000
+  );
+  if (!res.ok) return [];
+  const j = await res.json();
+  const rows = [];
+  for (const r of j?.reportTableData || []) {
+    const listingDate = String(r['Listing Date'] || '').trim();
+    if (!listingDate || listingDate === '-') continue;
+    const rawHtml = String(r.Company || '');
+    const companyText = rawHtml ? cheerio.load(rawHtml).text().replace(/\s+/g, ' ').trim() : '';
+    const company = companyText || String(r['~compare_name'] || '').replace(/\s*IPO$/i, '').trim();
+    const sym = String(r['~nse_symbol'] || r['~bse_script_code'] || '').trim().toUpperCase();
+    if (!company || !sym) continue;
+    rows.push({
+      symbol: sym,
+      company,
+      listingDate: listingDate.toUpperCase(),
+      ipoEndDate: String(r['Closing Date'] || '').trim(),
+      priceRange: String(r['Issue Price (Rs.)'] || '').trim(),
     });
-    if (res.status !== 200 || !res.body.trim().startsWith('[')) return [];
-    return JSON.parse(res.body);
+  }
+  return rows;
+}
+
+async function fetchNseRecentPastIssues() {
+  const { value } = await cachedFetchText('nse:all-past-issues-raw-v2', 30 * 60 * 1000, async () => {
+    const nsePromise = (async () => {
+      const init = await httpsGetJson('https://www.nseindia.com/market-data/all-upcoming-issues-ipo', {
+        Accept: 'text/html,application/xhtml+xml,*/*',
+      }).catch(() => null);
+      const cookies = (init?.headers?.['set-cookie'] || []).map((x) => x.split(';')[0]).join('; ');
+      const res = await httpsGetJson('https://www.nseindia.com/api/public-past-issues', {
+        Accept: 'application/json,text/plain,*/*',
+        Referer: 'https://www.nseindia.com/market-data/all-upcoming-issues-ipo',
+        ...(cookies ? { Cookie: cookies } : {}),
+      });
+      if (res.status !== 200 || !res.body.trim().startsWith('[')) return [];
+      return JSON.parse(res.body);
+    })().catch(() => []);
+
+    const chittorPromise = fetchChittorgarhPastIssues().catch(() => []);
+    const [nseRows, chittorRows] = await Promise.all([nsePromise, chittorPromise]);
+
+    const mergedMap = new Map();
+    for (const row of nseRows) {
+      const k = String(row.symbol || '').trim().toUpperCase() || normalizeCompanyName(row.company);
+      if (k) mergedMap.set(k, row);
+    }
+    for (const row of chittorRows) {
+      const k = String(row.symbol || '').trim().toUpperCase() || normalizeCompanyName(row.company);
+      if (k && !mergedMap.has(k)) mergedMap.set(k, row);
+    }
+    return [...mergedMap.values()];
   });
   return value || [];
 }
@@ -413,6 +463,7 @@ export async function getPeerAndRecentIpoAnalysis({
   const recent6mNse = pastIssues.filter((row) => {
     const rowSym = String(row.symbol || '').toUpperCase();
     if (!rowSym || rowSym === String(symbol || '').toUpperCase()) return false;
+    if (normIssuer && normalizeCompanyName(row.company || '') === normIssuer) return false;
     const rawDate = row.listingDate && row.listingDate !== '-' ? row.listingDate : row.ipoEndDate;
     const dt = Date.parse(rawDate);
     return Number.isFinite(dt) && dt <= refMs && dt >= refMs - sixMonthsMs;
