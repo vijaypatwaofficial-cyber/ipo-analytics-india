@@ -1,6 +1,7 @@
 /**
- * Computes Upper-Band Valuation, Listing-Day P/E Sensitivity (±5%, ±10%, ±15% from GMP),
- * and an algorithmic Apply / Neutral / Avoid Verdict.
+ * Computes Upper-Band P/E, GMP ±5%/±10%/±15% Scenario P/E via the standard SEBI ICDR
+ * formula [Listing P/E = Upper-Band P/E × (Scenario Listing Price ÷ Upper Band Price)],
+ * Peer comparison & fair-value parity price, and Apply / Neutral / Avoid Verdict.
  */
 export function computeValuationAndVerdict({ nseDetail, igDetail, gmpData, sebiDoc, rhpBasis }) {
   const upperBand = nseDetail?.issueInfo?.upperBand ?? null;
@@ -14,49 +15,108 @@ export function computeValuationAndVerdict({ nseDetail, igDetail, gmpData, sebiD
   const marketCapCr = vMetrics.marketCapCr ?? null;
   const peerAvgPe = vMetrics.peerAvgPe ?? null;
 
-  const upperBandPePre = upperBand && epsPre && epsPre > 0 ? Number((upperBand / epsPre).toFixed(2)) : vMetrics.pePre ?? null;
-  const upperBandPePost = upperBand && epsPost && epsPost > 0 ? Number((upperBand / epsPost).toFixed(2)) : vMetrics.pePost ?? null;
+  const upperBandPePre =
+    vMetrics.pePre ?? (upperBand && epsPre && epsPre > 0 ? Number((upperBand / epsPre).toFixed(2)) : null);
+  const upperBandPePost =
+    vMetrics.pePost ?? (upperBand && epsPost && epsPost > 0 ? Number((upperBand / epsPost).toFixed(2)) : null);
+
+  // Authoritative primary Upper-Band P/E multiple (prefers SEBI RHP Post-Issue P/E)
+  const upperBandPe = upperBandPePost ?? upperBandPePre ?? null;
+  const upperBandPeBasis = upperBandPePost !== null ? 'Post-Issue P/E' : upperBandPePre !== null ? 'Pre-Issue P/E' : 'N/A';
+
+  const computePeAtPrice = (price) => {
+    if (price === null || price === undefined) return null;
+    if (upperBandPe !== null && upperBand && upperBand > 0) {
+      return Number(((upperBandPe * price) / upperBand).toFixed(2));
+    }
+    if (effectiveEps && effectiveEps > 0) {
+      return Number((price / effectiveEps).toFixed(2));
+    }
+    return null;
+  };
+
+  const compareWithPeers = (peVal) => {
+    if (peVal === null || !peerAvgPe || peerAvgPe <= 0) {
+      return { vsPeersPct: null, vsPeersTone: 'neutral', vsPeersLabel: 'Peers N/A' };
+    }
+    const diffPct = Number((((peVal - peerAvgPe) / peerAvgPe) * 100).toFixed(2));
+    if (diffPct > 5) {
+      return { vsPeersPct: diffPct, vsPeersTone: 'expensive', vsPeersLabel: `+${diffPct}% (Expensive)` };
+    }
+    if (diffPct < -5) {
+      return { vsPeersPct: diffPct, vsPeersTone: 'discount', vsPeersLabel: `${diffPct}% (Discount)` };
+    }
+    return {
+      vsPeersPct: diffPct,
+      vsPeersTone: 'fair',
+      vsPeersLabel: `${diffPct >= 0 ? '+' : ''}${diffPct}% (Fair)`,
+    };
+  };
 
   const gmpListingPrice = upperBand !== null ? Number((upperBand + avgGmp).toFixed(2)) : null;
   const gmpGainPct = upperBand && upperBand > 0 ? Number(((avgGmp / upperBand) * 100).toFixed(2)) : null;
-  const listingPeBase = gmpListingPrice && effectiveEps && effectiveEps > 0 ? Number((gmpListingPrice / effectiveEps).toFixed(2)) : null;
+  const listingPeBase = computePeAtPrice(gmpListingPrice);
+  const listingPePeerComp = compareWithPeers(listingPeBase);
 
-  // ±5%, ±10%, ±15% sensitivity matrix around expected GMP listing price & GMP quote
+  // Price at which IPO P/E equals Peer Average P/E (useful benchmark for exit decisions)
+  const fairExitPriceAtPeerPe =
+    upperBand && upperBandPe && upperBandPe > 0 && peerAvgPe && peerAvgPe > 0
+      ? Number(((upperBand * peerAvgPe) / upperBandPe).toFixed(2))
+      : null;
+  const fairExitGainPct =
+    fairExitPriceAtPeerPe !== null && upperBand && upperBand > 0
+      ? Number((((fairExitPriceAtPeerPe - upperBand) / upperBand) * 100).toFixed(2))
+      : null;
+
+  // Strictly calculate scenarios from GMP ±5%, ±10%, ±15% (plus listing-price swing if toggled)
   const offsets = [-0.15, -0.10, -0.05, 0, 0.05, 0.10, 0.15];
-  const sensitivityMatrix = upperBand !== null
-    ? offsets.map((delta) => {
-        const pctLabel = delta === 0 ? 'Base (GMP)' : `${delta > 0 ? '+' : ''}${Math.round(delta * 100)}%`;
-        const listingPriceScenario = Number((gmpListingPrice * (1 + delta)).toFixed(2));
-        const gmpOnlyScenario = Number((upperBand + avgGmp * (1 + delta)).toFixed(2));
+  const sensitivityMatrix =
+    upperBand !== null
+      ? offsets.map((delta) => {
+          const pctLabel = delta === 0 ? 'Base (GMP)' : `${delta > 0 ? '+' : ''}${Math.round(delta * 100)}% GMP`;
+          const adjustedGmpInr = Number((avgGmp * (1 + delta)).toFixed(2));
+          const gmpOnlyAdjustedPrice = Number((upperBand + adjustedGmpInr).toFixed(2));
+          const impliedListingPrice = Number((gmpListingPrice * (1 + delta)).toFixed(2));
 
-        const peOnListingVariance =
-          effectiveEps && effectiveEps > 0 ? Number((listingPriceScenario / effectiveEps).toFixed(2)) : null;
-        const peOnListingVariancePre =
-          epsPre && epsPre > 0 ? Number((listingPriceScenario / epsPre).toFixed(2)) : null;
-        const peOnGmpVariance =
-          effectiveEps && effectiveEps > 0 ? Number((gmpOnlyScenario / effectiveEps).toFixed(2)) : null;
+          const peOnGmpShift = computePeAtPrice(gmpOnlyAdjustedPrice);
+          const peOnListingVariance = computePeAtPrice(impliedListingPrice);
+          const gmpGainVsUpperPct =
+            upperBand > 0 ? Number((((gmpOnlyAdjustedPrice - upperBand) / upperBand) * 100).toFixed(2)) : null;
+          const listingGainVsUpperPct =
+            upperBand > 0 ? Number((((impliedListingPrice - upperBand) / upperBand) * 100).toFixed(2)) : null;
 
-        const listingGainVsUpperPct =
-          upperBand > 0 ? Number((((listingPriceScenario - upperBand) / upperBand) * 100).toFixed(2)) : null;
+          const peerGmp = compareWithPeers(peOnGmpShift);
+          const peerListing = compareWithPeers(peOnListingVariance);
 
-        return {
-          scenario: pctLabel,
-          deltaPct: Math.round(delta * 100),
-          impliedListingPrice: listingPriceScenario,
-          gmpOnlyAdjustedPrice: gmpOnlyScenario,
-          listingGainVsUpperPct,
-          pePostEps: peOnListingVariance,
-          pePreEps: peOnListingVariancePre,
-          peOnGmpShift: peOnGmpVariance,
-        };
-      })
-    : [];
+          return {
+            scenario: pctLabel,
+            deltaPct: Math.round(delta * 100),
+            adjustedGmpInr,
+            gmpOnlyAdjustedPrice,
+            impliedListingPrice,
+            gmpGainVsUpperPct,
+            listingGainVsUpperPct,
+            peOnGmpShift,
+            pePostEps: peOnGmpShift,
+            peOnListingVariance,
+            vsPeersPctOnGmp: peerGmp.vsPeersPct,
+            vsPeersToneOnGmp: peerGmp.vsPeersTone,
+            vsPeersLabelOnGmp: peerGmp.vsPeersLabel,
+            vsPeersPctOnListing: peerListing.vsPeersPct,
+            vsPeersToneOnListing: peerListing.vsPeersTone,
+            vsPeersLabelOnListing: peerListing.vsPeersLabel,
+          };
+        })
+      : [];
 
   // Score calculation (0-100) for Apply or Not recommendation
   const quotas = nseDetail?.bidding?.orderedQuotas || [];
-  const qibTimes = quotas.find((q) => q.key === 'qib')?.timesSubscribed ?? 0;
-  const hniTimes = quotas.find((q) => q.key === 'hni')?.timesSubscribed ?? 0;
-  const retailTimes = quotas.find((q) => q.key === 'retail')?.timesSubscribed ?? 0;
+  const qibQuota = quotas.find((q) => q.key === 'qib');
+  const hniQuota = quotas.find((q) => q.key === 'hni');
+  const retailQuota = quotas.find((q) => q.key === 'retail');
+  const qibTimes = qibQuota?.realTimesSubscribed ?? qibQuota?.timesSubscribed ?? 0;
+  const hniTimes = hniQuota?.realTimesSubscribed ?? hniQuota?.timesSubscribed ?? 0;
+  const retailTimes = retailQuota?.realTimesSubscribed ?? retailQuota?.timesSubscribed ?? 0;
   const anchor = igDetail?.anchorBook || {};
   const fireRating = igDetail?.fireRating ?? 0;
 
@@ -104,31 +164,22 @@ export function computeValuationAndVerdict({ nseDetail, igDetail, gmpData, sebiD
   }
 
   if (gmpGainPct !== null) {
-    if (gmpGainPct >= 20) {
-      score += 15;
-      signals.push({ factor: 'Post-Dec-23 GMP Consensus', status: 'positive', detail: `Strong +${gmpGainPct}% expected listing premium (₹${avgGmp}/share)` });
-    } else if (gmpGainPct >= 4) {
-      score += 7;
-      signals.push({ factor: 'Post-Dec-23 GMP Consensus', status: 'neutral', detail: `Modest +${gmpGainPct}% grey market premium (₹${avgGmp}/share)` });
-    } else if (gmpGainPct > 0) {
-      score += 2;
-      signals.push({ factor: 'Post-Dec-23 GMP Consensus', status: 'neutral', detail: `Thin +${gmpGainPct}% GMP buffer (₹${avgGmp}/share)` });
-    } else {
-      score -= 12;
-      signals.push({ factor: 'Post-Dec-23 GMP Consensus', status: 'negative', detail: 'Zero or flat GMP indicating limited near-term listing pop' });
-    }
+    if (gmpGainPct >= 20) score += 15;
+    else if (gmpGainPct >= 4) score += 7;
+    else if (gmpGainPct > 0) score += 2;
+    else score -= 12;
   }
 
-  if (upperBandPePost && peerAvgPe) {
-    if (upperBandPePost <= peerAvgPe * 0.9) {
+  if (upperBandPe && peerAvgPe) {
+    if (upperBandPe <= peerAvgPe * 0.9) {
       score += 10;
-      signals.push({ factor: 'DRHP Valuation vs Peers', status: 'positive', detail: `Post-issue P/E ${upperBandPePost}x vs Peer Avg ${peerAvgPe}x (attractive discount)` });
-    } else if (upperBandPePost <= peerAvgPe * 1.15) {
+      signals.push({ factor: 'DRHP Valuation vs Peers', status: 'positive', detail: `Issue P/E ${upperBandPe}x vs Peer Avg ${peerAvgPe}x (attractive discount)` });
+    } else if (upperBandPe <= peerAvgPe * 1.15) {
       score += 4;
-      signals.push({ factor: 'DRHP Valuation vs Peers', status: 'neutral', detail: `Post-issue P/E ${upperBandPePost}x roughly in line with Peer Avg ${peerAvgPe}x` });
+      signals.push({ factor: 'DRHP Valuation vs Peers', status: 'neutral', detail: `Issue P/E ${upperBandPe}x roughly in line with Peer Avg ${peerAvgPe}x` });
     } else {
       score -= 10;
-      signals.push({ factor: 'DRHP Valuation vs Peers', status: 'negative', detail: `Expensive P/E (${upperBandPePost}x vs Peer Avg ${peerAvgPe}x)` });
+      signals.push({ factor: 'DRHP Valuation vs Peers', status: 'negative', detail: `Expensive P/E (${upperBandPe}x vs Peer Avg ${peerAvgPe}x)` });
     }
   }
 
@@ -154,10 +205,9 @@ export function computeValuationAndVerdict({ nseDetail, igDetail, gmpData, sebiD
   return {
     upperBand,
     lowerBand,
-    epsPre,
-    epsPost,
-    effectiveEps,
     marketCapCr,
+    upperBandPe,
+    upperBandPeBasis,
     upperBandPePre,
     upperBandPePost,
     peerAvgPe,
@@ -166,6 +216,12 @@ export function computeValuationAndVerdict({ nseDetail, igDetail, gmpData, sebiD
     gmpListingPrice,
     gmpGainPct,
     listingPeBase,
+    listingPeVsPeersPct: listingPePeerComp.vsPeersPct,
+    listingPeVsPeersTone: listingPePeerComp.vsPeersTone,
+    listingPeVsPeersLabel: listingPePeerComp.vsPeersLabel,
+    fairExitPriceAtPeerPe,
+    fairExitGainPct,
+    peFormula: 'Scenario P/E = Upper-Band P/E × (Scenario Price ÷ Upper Band Price)',
     sensitivityMatrix,
     sebiSource: sebiDoc?.primaryFiling || null,
     rhpBasis: rhpBasis || null,

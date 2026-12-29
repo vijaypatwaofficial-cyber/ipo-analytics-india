@@ -99,6 +99,13 @@ function buildFallbackBiddingFromIg(igDetail) {
       sharesOffered: null,
       sharesBid: null,
       timesSubscribed: sub.total ?? 0,
+      realTimesSubscribed: null,
+      realSharesBid: null,
+      rejectedBelowCutoffBids: 0,
+    },
+    realBiddingSummary: {
+      available: false,
+      reason: 'Exchange price-band cut-off distribution archived after IPO closure',
     },
   };
 }

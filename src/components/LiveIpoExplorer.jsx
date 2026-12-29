@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { ArrowUpDown, ExternalLink, FileText, RefreshCw, TrendingUp } from 'lucide-react';
+import { ArrowUpDown, ChevronDown, ChevronUp, ExternalLink, FileText, RefreshCw, TrendingUp } from 'lucide-react';
 
 function renderFires(count = 0) {
   if (!count) return <span style={{ color: 'var(--ink-muted)' }}>—</span>;
@@ -21,6 +21,7 @@ export default function LiveIpoExplorer({
   const [sortBy, setSortBy] = useState('status');
   const [sortDir, setSortDir] = useState('asc');
   const [drhpVerifyState, setDrhpVerifyState] = useState({ loading: false, data: null, error: '' });
+  const [expandedDrawerQuotas, setExpandedDrawerQuotas] = useState({});
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -55,6 +56,7 @@ export default function LiveIpoExplorer({
 
   const handleInspect = (ipo) => {
     setDrhpVerifyState({ loading: false, data: null, error: '' });
+    setExpandedDrawerQuotas({});
     onInspectIpo(ipo);
   };
 
@@ -175,7 +177,7 @@ export default function LiveIpoExplorer({
                     style={{ border: 'none', background: 'none', color: 'inherit', fontWeight: 700, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 4 }}
                     onClick={() => toggleSort('gmp')}
                   >
-                    GMP (POST-DEC 23) <ArrowUpDown size={12} />
+                    GMP CONSENSUS <ArrowUpDown size={12} />
                   </button>
                 </th>
                 <th>EST. PROFIT / LOT</th>
@@ -394,60 +396,132 @@ export default function LiveIpoExplorer({
                   )}
                 </div>
 
-                {/* Consolidated Bidding Strictly QIB -> HNI -> Retail */}
+                {/* Consolidated & Real Bidding Strictly QIB -> HNI -> Retail */}
                 <div className="surface surface-pad">
-                  <h3 className="section-heading">
-                    Consolidated Bidding (Ordered: QIB → HNI → Retail)
-                    <span className="badge badge-slate">
-                      {selectedIpoDetail.consolidatedBidding?.sourceLabel ||
-                        (selectedIpoDetail.consolidatedBidding?.isConsolidated ? 'NSE + BSE Consolidated' : 'NSE Live')}
-                    </span>
-                  </h3>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: 8, marginBottom: 10 }}>
+                    <h3 className="section-heading" style={{ margin: 0 }}>
+                      Consolidated &amp; Real Bidding (QIB → HNI → Retail)
+                      <span className="badge badge-slate">
+                        {selectedIpoDetail.consolidatedBidding?.sourceLabel ||
+                          (selectedIpoDetail.consolidatedBidding?.isConsolidated ? 'NSE + BSE Consolidated' : 'NSE Live')}
+                      </span>
+                    </h3>
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      onClick={() => {
+                        const anyExp = ['qib', 'hni', 'retail'].some((k) => expandedDrawerQuotas[k]);
+                        setExpandedDrawerQuotas({ qib: !anyExp, hni: !anyExp, retail: !anyExp });
+                      }}
+                    >
+                      {['qib', 'hni', 'retail'].some((k) => expandedDrawerQuotas[k]) ? (
+                        <>
+                          <ChevronUp size={13} /> Minimize All Details
+                        </>
+                      ) : (
+                        <>
+                          <ChevronDown size={13} /> Show Sub-Details
+                        </>
+                      )}
+                    </button>
+                  </div>
                   <div className="quota-stack">
                     {(selectedIpoDetail.consolidatedBidding?.orderedQuotas || []).map((q) => {
                       const pctWidth = Math.min(100, Math.max(2, (q.timesSubscribed || 0) * 12));
+                      const isExpanded = Boolean(expandedDrawerQuotas[q.key]);
+                      const hasDetails = (q.subCategories || []).length > 0;
                       return (
                         <div key={q.key} className="quota-card">
                           <div className="quota-head">
                             <strong>{q.label}</strong>
                             <span className="mono" style={{ fontWeight: 700, color: 'var(--brand)' }}>
-                              {q.timesSubscribed !== null ? `${q.timesSubscribed}x` : '0.00x'}
+                              {q.timesSubscribed !== null ? `${q.timesSubscribed}x Cons.` : '0.00x'}
                             </span>
                           </div>
                           <div className="progress-track">
                             <div className="progress-fill" style={{ width: `${pctWidth}%` }} />
                           </div>
-                          <div style={{ fontSize: 12.5, color: 'var(--ink-secondary)', marginBottom: 6 }} className="mono">
+                          <div style={{ fontSize: 12.5, color: 'var(--ink-secondary)', marginBottom: 4 }} className="mono">
                             Offered: {(q.sharesOffered || 0).toLocaleString('en-IN')}
-                            {q.sharesBid ? ` · Bid: ${q.sharesBid.toLocaleString('en-IN')}` : ''}
+                            {q.sharesBid ? ` · Total Bid: ${q.sharesBid.toLocaleString('en-IN')}` : ''}
                           </div>
-                          {q.subCategories?.map((sub, idx) => (
-                            <div key={idx} className="sub-row">
-                              <span>{sub.shortLabel || sub.category}</span>
-                              <span className="mono">
-                                {sub.sharesBid ? `${sub.sharesBid.toLocaleString('en-IN')} shares ` : ''}
-                                {sub.timesSubscribed !== null ? `(${sub.timesSubscribed}x)` : ''}
+                          {q.realTimesSubscribed !== null && q.realTimesSubscribed !== undefined && (
+                            <div className="real-sub-row">
+                              <div>
+                                <strong style={{ color: 'var(--brand)' }}>
+                                  Real Subscription ({q.key === 'retail' ? 'Cut-Off + Upper Band' : 'Ex-Below-Cutoff Est.'})
+                                </strong>
+                                {q.key === 'retail' && q.exactCutOffTimes !== null && (
+                                  <div className="mono" style={{ fontSize: 11.5, color: 'var(--ink-secondary)', marginTop: 2 }}>
+                                    Exact Retail Cut-Off Only (3a): <strong>{q.exactCutOffTimes}x</strong> ({(q.exactCutOffSharesBid || 0).toLocaleString('en-IN')} sh)
+                                  </div>
+                                )}
+                              </div>
+                              <span className="mono" style={{ fontWeight: 800, color: 'var(--green)' }}>
+                                {q.realTimesSubscribed}x
                               </span>
                             </div>
-                          ))}
+                          )}
+                          {hasDetails && (
+                            <div>
+                              <button
+                                type="button"
+                                className="collapse-toggle"
+                                onClick={() =>
+                                  setExpandedDrawerQuotas((prev) => ({ ...prev, [q.key]: !prev[q.key] }))
+                                }
+                              >
+                                {isExpanded ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
+                                {isExpanded ? 'Minimize details' : `Show details (${q.subCategories.length})`}
+                              </button>
+                              {isExpanded && (
+                                <div style={{ marginTop: 6 }}>
+                                  {q.subCategories.map((sub, idx) => (
+                                    <div key={idx} className="sub-row">
+                                      <span>{sub.shortLabel || sub.category}</span>
+                                      <span className="mono">
+                                        {sub.sharesBid ? `${sub.sharesBid.toLocaleString('en-IN')} shares ` : ''}
+                                        {sub.timesSubscribed !== null ? `(${sub.timesSubscribed}x)` : ''}
+                                        {sub.realTimesSubscribed !== null && sub.realTimesSubscribed !== undefined
+                                          ? ` / ${sub.realTimesSubscribed}x Real`
+                                          : ''}
+                                      </span>
+                                    </div>
+                                  ))}
+                                </div>
+                              )}
+                            </div>
+                          )}
                         </div>
                       );
                     })}
                     {selectedIpoDetail.consolidatedBidding?.total && (
-                      <div className="alert alert-info" style={{ justifyContent: 'space-between' }}>
-                        <strong>Total Consolidated Subscription</strong>
+                      <div className="alert alert-info" style={{ justifyContent: 'space-between', alignItems: 'center' }}>
+                        <div>
+                          <strong>Total Consolidated Subscription</strong>
+                          {selectedIpoDetail.consolidatedBidding.realBiddingSummary?.available && (
+                            <div className="mono" style={{ fontSize: 11.5, marginTop: 2 }}>
+                              Real Valid (Cut-Off + Upper Band):{' '}
+                              <strong>{selectedIpoDetail.consolidatedBidding.realBiddingSummary.totalRealTimes}x</strong> · Below-Band Subtracted:{' '}
+                              {(selectedIpoDetail.consolidatedBidding.realBiddingSummary.rejectedBelowCutoffBids || 0).toLocaleString('en-IN')} sh
+                            </div>
+                          )}
+                        </div>
                         <span className="mono" style={{ fontWeight: 700 }}>
-                          {selectedIpoDetail.consolidatedBidding.total.timesSubscribed}x
+                          {selectedIpoDetail.consolidatedBidding.total.timesSubscribed}x Cons.
+                          {selectedIpoDetail.consolidatedBidding.realBiddingSummary?.available
+                            ? ` / ${selectedIpoDetail.consolidatedBidding.realBiddingSummary.totalRealTimes}x Real`
+                            : ''}
                         </span>
                       </div>
                     )}
                   </div>
                 </div>
 
-                {/* Top 10 Post-Dec-23 GMP Table */}
+                {/* Live GMP Table */}
                 <div className="surface surface-pad">
                   <h3 className="section-heading">
-                    Post-Dec 23 Grey Market Premium Consensus ({selectedIpoDetail.gmpConsensus?.sourceCount || 0} Sources)
+                    Live Grey Market Premium Consensus ({selectedIpoDetail.gmpConsensus?.sourceCount || 0} Sources)
                   </h3>
                   <div className="kpi-strip" style={{ marginBottom: 12 }}>
                     <div className="kpi-box">

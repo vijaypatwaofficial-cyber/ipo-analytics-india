@@ -130,8 +130,10 @@ function parseCategoryRow(row) {
 /**
  * Parses NSE consolidated subscription (activeCat.dataList, falling back to bidDetails)
  * Strictly ordered: 1. QIB -> 2. HNI (NII) -> 3. Retail (RII) -> Total.
+ * Also extracts valid Cut-Off + Upper-Band bids from demandGraphALL / demandDataBSE
+ * to compute Real Subscription Rate after excluding below-cut-off rejected bids.
  */
-export function parseConsolidatedBidding(detailJson) {
+export function parseConsolidatedBidding(detailJson, upperBandHint = null) {
   const rows =
     detailJson?.activeCat?.dataList?.length > 1
       ? detailJson.activeCat.dataList.slice(1)
@@ -157,44 +159,211 @@ export function parseConsolidatedBidding(detailJson) {
     parsed.find((r) => r.srNo === '2.2') ||
     parsed.find((r) => /two lakh.*ten lakh/i.test(r.category)) ||
     null;
+  const hniBreakdown = [
+    hniBig ? { ...hniBig, shortLabel: 'bNII (> ₹10 Lakh)' } : null,
+    hniSmall ? { ...hniSmall, shortLabel: 'sNII (₹2L – ₹10L)' } : null,
+  ].filter(Boolean);
 
   const retailMain =
     parsed.find((r) => r.srNo === '3') ||
     parsed.find((r) => /retail individual/i.test(r.category)) ||
     null;
   const retailBreakdown = parsed.filter((r) => /^3\([a-z]\)/i.test(String(r.srNo || '')));
+  const empCutOff = parsed.find((r) => r.srNo === '4(a)');
+  const empCutOffBids = empCutOff?.sharesBid || 0;
 
   const totalRow =
     parsed.find((r) => r.category.toLowerCase() === 'total') ||
     parsed.find((r) => r.srNo === null && r.sharesOffered) ||
     null;
 
+  // --- Extract Cut-Off + Upper-Band valid bids vs Below-Cut-Off rejected bids ---
+  const dg = detailJson?.demandGraphALL || detailJson?.demandGraph || null;
+  const demandSeries =
+    Array.isArray(detailJson?.demandDataBSE) && detailJson.demandDataBSE.length
+      ? detailJson.demandDataBSE
+      : Array.isArray(detailJson?.demandDataNSE) && detailJson.demandDataNSE.length
+      ? detailJson.demandDataNSE
+      : [];
+
+  let validAtUpperAndCutOff = null;
+  let totalGraphBids = parseNumber(dg?.TOTAL_BIDS ?? dg?.totalBidRecieved);
+  let graphIssueSize = parseNumber(dg?.totalIssueSize);
+  let cutOffOnlyTotalBids = parseNumber(dg?.totalBidAtCutOff);
+
+  const numericPricesFromSeries = demandSeries
+    .map((p) => ({ price: parseNumber(p.price), cumQty: parseNumber(p.cumQty) }))
+    .filter((p) => p.price !== null && p.cumQty !== null)
+    .sort((a, b) => b.price - a.price);
+
+  if (numericPricesFromSeries.length) {
+    const targetRow =
+      (upperBandHint !== null && numericPricesFromSeries.find((r) => r.price === upperBandHint)) ||
+      numericPricesFromSeries[0];
+    validAtUpperAndCutOff = targetRow?.cumQty ?? null;
+    if (totalGraphBids === null) {
+      totalGraphBids = Math.max(...numericPricesFromSeries.map((r) => r.cumQty));
+    }
+    if (cutOffOnlyTotalBids === null) {
+      const cutRow = demandSeries.find((p) => /cut/i.test(String(p.price)));
+      cutOffOnlyTotalBids = parseNumber(cutRow?.cumQty);
+    }
+  }
+
+  if (validAtUpperAndCutOff === null && dg?.plotData && typeof dg.plotData === 'object') {
+    const plotEntries = Object.entries(dg.plotData)
+      .map(([k, v]) => ({ key: k, price: parseNumber(k), qty: parseNumber(v) }))
+      .filter((e) => e.qty !== null);
+    const numEntries = plotEntries.filter((e) => e.price !== null).sort((a, b) => b.price - a.price);
+    if (numEntries.length) {
+      const target =
+        (upperBandHint !== null && numEntries.find((e) => e.price === upperBandHint)) || numEntries[0];
+      validAtUpperAndCutOff = target.qty;
+      if (totalGraphBids === null) totalGraphBids = Math.max(...numEntries.map((e) => e.qty));
+    }
+  }
+
+  if (validAtUpperAndCutOff === null && Array.isArray(dg?.graphData) && dg.graphData.length) {
+    const gEntries = dg.graphData
+      .map((g) => ({
+        isCutOff: /cut/i.test(String(g.type)),
+        price: parseNumber(g.type),
+        shares: (parseNumber(g.value) || 0) * 100000,
+      }))
+      .filter((g) => Number.isFinite(g.shares));
+    const numG = gEntries.filter((g) => !g.isCutOff && g.price !== null).sort((a, b) => b.price - a.price);
+    const cutG = gEntries.find((g) => g.isCutOff);
+    if (numG.length) {
+      const topEntry =
+        (upperBandHint !== null && numG.find((g) => g.price === upperBandHint)) || numG[0];
+      const cutShares = cutG?.shares || cutOffOnlyTotalBids || 0;
+      const candidate = Math.round(topEntry.shares + cutShares);
+      validAtUpperAndCutOff = totalGraphBids ? Math.min(totalGraphBids, candidate) : candidate;
+    }
+  }
+
+  let realBiddingSummary = null;
+  let priceBidValidRatio = 1;
+
+  if (validAtUpperAndCutOff !== null && totalGraphBids !== null && totalGraphBids > 0) {
+    const effectiveTotalOffered = graphIssueSize || totalRow?.sharesOffered || null;
+    const rejectedBelowCutoffBids = Math.max(0, totalGraphBids - validAtUpperAndCutOff);
+    const effectiveCutOffBids =
+      cutOffOnlyTotalBids !== null
+        ? cutOffOnlyTotalBids
+        : (retailBreakdown.find((r) => /cut\s*off/i.test(r.category) || r.srNo === '3(a)')?.sharesBid || 0) +
+          empCutOffBids;
+    const nonCutOffPriceBids = Math.max(0, totalGraphBids - effectiveCutOffBids);
+
+    priceBidValidRatio =
+      nonCutOffPriceBids > 0
+        ? Math.max(0, Math.min(1, (nonCutOffPriceBids - rejectedBelowCutoffBids) / nonCutOffPriceBids))
+        : 1;
+
+    const totalRealTimes =
+      effectiveTotalOffered && effectiveTotalOffered > 0
+        ? Number((validAtUpperAndCutOff / effectiveTotalOffered).toFixed(2))
+        : null;
+    const totalConsolidatedFromGraph =
+      effectiveTotalOffered && effectiveTotalOffered > 0
+        ? Number((totalGraphBids / effectiveTotalOffered).toFixed(2))
+        : totalRow?.timesSubscribed ?? null;
+
+    realBiddingSummary = {
+      available: true,
+      exactTotalValidBids: validAtUpperAndCutOff,
+      totalGraphBids,
+      rejectedBelowCutoffBids,
+      rejectedPctOfTotalBids: Number(((rejectedBelowCutoffBids / totalGraphBids) * 100).toFixed(2)),
+      priceBidValidRatio: Number(priceBidValidRatio.toFixed(4)),
+      totalConsolidatedTimes: totalRow?.timesSubscribed ?? totalConsolidatedFromGraph,
+      totalRealTimes,
+      timestamp: dg?.timestamp || demandSeries[0]?.timestamp || null,
+    };
+  }
+
+  const retailCutOffRow = retailBreakdown.find((r) => /cut\s*off/i.test(r.category) || r.srNo === '3(a)');
+  const retailPriceRow = retailBreakdown.find((r) => /price\s*bid/i.test(r.category) || r.srNo === '3(b)');
+
+  const attachReal = (quotaObj, isRetail = false) => {
+    if (!quotaObj || !realBiddingSummary) {
+      return {
+        ...quotaObj,
+        realTimesSubscribed: null,
+        realSharesBid: null,
+        exactCutOffTimes: null,
+        exactCutOffSharesBid: null,
+        rejectedEstimatedShares: null,
+      };
+    }
+
+    const offered = quotaObj.sharesOffered || 0;
+    const bid = quotaObj.sharesBid || 0;
+
+    if (isRetail && retailCutOffRow) {
+      const cutOffBids = retailCutOffRow.sharesBid || 0;
+      const priceBids = retailPriceRow?.sharesBid || Math.max(0, bid - cutOffBids);
+      const validPriceBids = Math.round(priceBids * priceBidValidRatio);
+      const realBids = cutOffBids + validPriceBids;
+      return {
+        ...quotaObj,
+        exactCutOffSharesBid: cutOffBids,
+        exactCutOffTimes: offered > 0 ? Number((cutOffBids / offered).toFixed(2)) : null,
+        retailPriceBids: priceBids,
+        realSharesBid: realBids,
+        realTimesSubscribed: offered > 0 ? Number((realBids / offered).toFixed(2)) : null,
+        rejectedEstimatedShares: Math.max(0, bid - realBids),
+        realMethodLabel: 'Exact Retail Cut-Off (3a) + Upper-Band Price Bids',
+      };
+    }
+
+    const realBids = Math.round(bid * priceBidValidRatio);
+    return {
+      ...quotaObj,
+      exactCutOffSharesBid: null,
+      exactCutOffTimes: null,
+      realSharesBid: realBids,
+      realTimesSubscribed: offered > 0 ? Number((realBids / offered).toFixed(2)) : null,
+      rejectedEstimatedShares: Math.max(0, bid - realBids),
+      realMethodLabel: 'Pro-rata Upper-Band Valid (ex-below-cutoff bids)',
+    };
+  };
+
+  const qibBase = {
+    key: 'qib',
+    label: 'QIBs (Qualified Institutional Buyers)',
+    ...(qibMain || { sharesOffered: null, sharesBid: null, timesSubscribed: 0 }),
+    subCategories: qibBreakdown,
+  };
+  const hniBase = {
+    key: 'hni',
+    label: 'HNIs / NIIs (Non-Institutional Investors)',
+    ...(hniMain || { sharesOffered: null, sharesBid: null, timesSubscribed: 0 }),
+    subCategories: hniBreakdown.map((sub) => attachReal(sub, false)),
+  };
+  const retailBase = {
+    key: 'retail',
+    label: 'Retail (Retail Individual Investors)',
+    ...(retailMain || { sharesOffered: null, sharesBid: null, timesSubscribed: 0 }),
+    subCategories: retailBreakdown,
+  };
+
   return {
     isConsolidated: Boolean(detailJson?.activeCat?.dataList?.length > 1),
     orderedQuotas: [
-      {
-        key: 'qib',
-        label: 'QIBs (Qualified Institutional Buyers)',
-        ...(qibMain || { sharesOffered: null, sharesBid: null, timesSubscribed: 0 }),
-        subCategories: qibBreakdown,
-      },
-      {
-        key: 'hni',
-        label: 'HNIs / NIIs (Non-Institutional Investors)',
-        ...(hniMain || { sharesOffered: null, sharesBid: null, timesSubscribed: 0 }),
-        subCategories: [
-          hniBig ? { ...hniBig, shortLabel: 'bNII (> ₹10 Lakh)' } : null,
-          hniSmall ? { ...hniSmall, shortLabel: 'sNII (₹2L – ₹10L)' } : null,
-        ].filter(Boolean),
-      },
-      {
-        key: 'retail',
-        label: 'Retail (Retail Individual Investors)',
-        ...(retailMain || { sharesOffered: null, sharesBid: null, timesSubscribed: 0 }),
-        subCategories: retailBreakdown,
-      },
+      attachReal(qibBase, false),
+      attachReal(hniBase, false),
+      attachReal(retailBase, true),
     ],
-    total: totalRow,
+    total: totalRow
+      ? {
+          ...totalRow,
+          realTimesSubscribed: realBiddingSummary?.totalRealTimes ?? null,
+          realSharesBid: realBiddingSummary?.exactTotalValidBids ?? null,
+          rejectedBelowCutoffBids: realBiddingSummary?.rejectedBelowCutoffBids ?? 0,
+        }
+      : null,
+    realBiddingSummary,
     rawRows: parsed,
   };
 }
@@ -282,11 +451,12 @@ export async function fetchNseIpoDetail(symbol, series = 'EQ') {
         `https://www.nseindia.com/api/ipo-detail?symbol=${encodeURIComponent(cleanSymbol)}`
       );
     }
+    const issueInfo = parseIssueInfo(json);
     return {
       symbol: cleanSymbol,
       series: cleanSeries,
-      bidding: parseConsolidatedBidding(json),
-      issueInfo: parseIssueInfo(json),
+      bidding: parseConsolidatedBidding(json, issueInfo.upperBand),
+      issueInfo,
       fetchedAt: new Date().toISOString(),
     };
   });

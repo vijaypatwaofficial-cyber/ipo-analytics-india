@@ -570,8 +570,42 @@ body {
   justify-content: space-between;
   font-size: 12.5px;
   color: var(--ink-secondary);
-  padding: 3px 0;
+  padding: 4px 0;
   border-top: 1px dashed var(--border);
+}
+
+.real-sub-row {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px;
+  margin-top: 8px;
+  padding: 6px 10px;
+  border-radius: 7px;
+  background: var(--brand-soft);
+  border: 1px solid rgba(59, 130, 246, 0.25);
+  font-size: 12.5px;
+}
+
+.collapse-toggle {
+  margin-top: 8px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  background: none;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 3px 9px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--ink-secondary);
+  cursor: pointer;
+}
+
+.collapse-toggle:hover {
+  background: var(--bg-muted);
+  color: var(--ink-primary);
 }
 
 /* Apply or Not separate IPO sections */

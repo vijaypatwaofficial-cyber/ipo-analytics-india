@@ -4,6 +4,8 @@ import {
   Building2,
   Calendar,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   ExternalLink,
   FileText,
   ShieldAlert,
@@ -11,14 +13,30 @@ import {
 } from 'lucide-react';
 
 export default function ApplyOrNotSection({ guide, selectedDate, loading, error, onSelectDate }) {
-  const [sensitivityMode, setSensitivityMode] = useState('listing');
+  const [sensitivityMode, setSensitivityMode] = useState('gmp');
   const [boardFilter, setBoardFilter] = useState('All');
   const [pdfVerifyMap, setPdfVerifyMap] = useState({});
+  const [expandedQuotas, setExpandedQuotas] = useState({});
+  const [customExitPctMap, setCustomExitPctMap] = useState({});
 
   const currentDate = selectedDate || guide?.selectedClosingDate || '';
 
   const handleDateChange = (d) => {
     onSelectDate(d);
+  };
+
+  const toggleQuotaDetails = (symbol, quotaKey) => {
+    const id = `${symbol}:${quotaKey}`;
+    setExpandedQuotas((prev) => ({ ...prev, [id]: !prev[id] }));
+  };
+
+  const toggleAllQuotaDetailsForIpo = (symbol, expand) => {
+    setExpandedQuotas((prev) => ({
+      ...prev,
+      [`${symbol}:qib`]: expand,
+      [`${symbol}:hni`]: expand,
+      [`${symbol}:retail`]: expand,
+    }));
   };
 
   const verifySebiPdfForSymbol = async (symbol, series) => {
@@ -49,7 +67,7 @@ export default function ApplyOrNotSection({ guide, selectedDate, loading, error,
               Apply or Not — Closing-Date Decision Center
             </h2>
             <p style={{ margin: 0, fontSize: 13.5, color: 'var(--ink-secondary)' }}>
-              Separate full sections for every IPO closing on the selected date (open, upcoming &amp; past listed): QIB → HNI → Retail subscriptions, DRHP Retail Portion %, Top-10 Anchor Investors, Major MF/Bank alerts &amp; SEBI DRHP ±5/10/15% P/E sensitivity.
+              Separate full sections for every IPO closing on the selected date (open, upcoming &amp; past listed): QIB → HNI → Retail Consolidated &amp; Real Cut-Off subscriptions, DRHP Retail Portion %, Top-10 Anchor Investors &amp; GMP Scenario P/E vs Peers.
             </p>
           </div>
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, alignItems: 'center' }}>
@@ -84,17 +102,17 @@ export default function ApplyOrNotSection({ guide, selectedDate, loading, error,
             <div className="chip-row">
               <button
                 type="button"
-                className={`chip ${sensitivityMode === 'listing' ? 'active' : ''}`}
-                onClick={() => setSensitivityMode('listing')}
-              >
-                Listing Price ±5/10/15%
-              </button>
-              <button
-                type="button"
                 className={`chip ${sensitivityMode === 'gmp' ? 'active' : ''}`}
                 onClick={() => setSensitivityMode('gmp')}
               >
                 GMP Shift ±5/10/15%
+              </button>
+              <button
+                type="button"
+                className={`chip ${sensitivityMode === 'listing' ? 'active' : ''}`}
+                onClick={() => setSensitivityMode('listing')}
+              >
+                Listing Price ±5/10/15%
               </button>
             </div>
           </div>
@@ -257,15 +275,21 @@ export default function ApplyOrNotSection({ guide, selectedDate, loading, error,
                   </div>
                 </div>
                 <div className="kpi-box">
-                  <div className="kpi-label">Total Subscription</div>
+                  <div className="kpi-label">Total Subscription (Cons. / Real)</div>
                   <div className="kpi-value mono" style={{ color: 'var(--brand)' }}>
                     {ipo.consolidatedBidding?.total?.timesSubscribed !== null &&
                     ipo.consolidatedBidding?.total?.timesSubscribed !== undefined
                       ? `${ipo.consolidatedBidding.total.timesSubscribed}x`
                       : '—'}
+                    {ipo.consolidatedBidding?.realBiddingSummary?.available &&
+                    ipo.consolidatedBidding?.realBiddingSummary?.totalRealTimes !== null
+                      ? ` / ${ipo.consolidatedBidding.realBiddingSummary.totalRealTimes}x`
+                      : ''}
                   </div>
                   <div className="kpi-meta">
-                    {ipo.consolidatedBidding?.sourceLabel || 'NSE + BSE Consolidated'}
+                    {ipo.consolidatedBidding?.realBiddingSummary?.available
+                      ? `Real at Cut-Off + Upper Band (${ipo.consolidatedBidding.realBiddingSummary.rejectedPctOfTotalBids}% below band excluded)`
+                      : ipo.consolidatedBidding?.sourceLabel || 'NSE + BSE Consolidated'}
                   </div>
                 </div>
               </div>
@@ -290,41 +314,168 @@ export default function ApplyOrNotSection({ guide, selectedDate, loading, error,
                 ))}
               </div>
 
-              {/* 2-Column Deep Analytics: (Left) Consolidated QIB->HNI->Retail + SEBI DRHP Download | (Right) Top 10 Anchor Investors + Major MF/Bank Warning */}
+              {/* 2-Column Deep Analytics: (Left) Consolidated & Real QIB->HNI->Retail + SEBI DRHP Download | (Right) Top 10 Anchor Investors + Major MF/Bank Warning */}
               <div className="two-col" style={{ marginBottom: 20 }}>
                 <div className="surface surface-pad">
-                  <h4 className="section-heading">
-                    1. Consolidated Subscription (QIB → HNI → Retail)
-                  </h4>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: 8, marginBottom: 10 }}>
+                    <h4 className="section-heading" style={{ margin: 0 }}>
+                      1. Consolidated &amp; Real Subscription (QIB → HNI → Retail)
+                    </h4>
+                    {(() => {
+                      const sym = ipo.summary.symbol;
+                      const anyExpanded = ['qib', 'hni', 'retail'].some((k) => expandedQuotas[`${sym}:${k}`]);
+                      return (
+                        <button
+                          type="button"
+                          className="btn btn-sm"
+                          onClick={() => toggleAllQuotaDetailsForIpo(sym, !anyExpanded)}
+                        >
+                          {anyExpanded ? (
+                            <>
+                              <ChevronUp size={13} /> Minimize All Details
+                            </>
+                          ) : (
+                            <>
+                              <ChevronDown size={13} /> Show Sub-Details
+                            </>
+                          )}
+                        </button>
+                      );
+                    })()}
+                  </div>
+
                   <div className="quota-stack">
-                    {(ipo.consolidatedBidding?.orderedQuotas || []).map((q) => (
-                      <div key={q.key} className="quota-card">
-                        <div className="quota-head">
-                          <span style={{ fontWeight: 600, fontSize: 13.5 }}>{q.label}</span>
-                          <span className="mono" style={{ fontWeight: 700, color: 'var(--brand)' }}>
-                            {q.timesSubscribed !== null ? `${q.timesSubscribed}x` : '0.00x'}
-                          </span>
-                        </div>
-                        <div className="progress-track">
-                          <div
-                            className="progress-fill"
-                            style={{ width: `${Math.min(100, Math.max(2, (q.timesSubscribed || 0) * 10))}%` }}
-                          />
-                        </div>
-                        <div className="mono" style={{ fontSize: 12, color: 'var(--ink-secondary)' }}>
-                          Offered: {(q.sharesOffered || 0).toLocaleString('en-IN')}
-                          {q.sharesBid ? ` · Bid: ${q.sharesBid.toLocaleString('en-IN')}` : ''}
-                        </div>
-                        {q.subCategories?.map((sub, idx) => (
-                          <div key={idx} className="sub-row">
-                            <span>{sub.shortLabel || sub.category}</span>
-                            <span className="mono">
-                              {sub.timesSubscribed !== null ? `${sub.timesSubscribed}x` : `${(sub.sharesBid || 0).toLocaleString('en-IN')} sh`}
+                    {(ipo.consolidatedBidding?.orderedQuotas || []).map((q) => {
+                      const sym = ipo.summary.symbol;
+                      const isExpanded = Boolean(expandedQuotas[`${sym}:${q.key}`]);
+                      const hasDetails = (q.subCategories || []).length > 0;
+                      const realDiff =
+                        q.timesSubscribed !== null && q.realTimesSubscribed !== null
+                          ? Number((q.timesSubscribed - q.realTimesSubscribed).toFixed(2))
+                          : 0;
+                      return (
+                        <div key={q.key} className="quota-card">
+                          <div className="quota-head">
+                            <span style={{ fontWeight: 600, fontSize: 13.5 }}>{q.label}</span>
+                            <span className="mono" style={{ fontWeight: 700, color: 'var(--brand)' }}>
+                              {q.timesSubscribed !== null ? `${q.timesSubscribed}x` : '0.00x'}
+                              <span style={{ fontSize: 11, fontWeight: 500, color: 'var(--ink-muted)', marginLeft: 5 }}>
+                                Cons.
+                              </span>
                             </span>
                           </div>
-                        ))}
+                          <div className="progress-track">
+                            <div
+                              className="progress-fill"
+                              style={{ width: `${Math.min(100, Math.max(2, (q.timesSubscribed || 0) * 10))}%` }}
+                            />
+                          </div>
+                          <div className="mono" style={{ fontSize: 12, color: 'var(--ink-secondary)' }}>
+                            Offered: {(q.sharesOffered || 0).toLocaleString('en-IN')}
+                            {q.sharesBid ? ` · Total Bid: ${q.sharesBid.toLocaleString('en-IN')}` : ''}
+                          </div>
+
+                          {/* Dedicated Real Subscription Rate Row (Cut-Off + Upper Band valid bids) */}
+                          {q.realTimesSubscribed !== null && q.realTimesSubscribed !== undefined && (
+                            <div className="real-sub-row">
+                              <div>
+                                <strong style={{ color: 'var(--brand)' }}>
+                                  Real Subscription ({q.key === 'retail' ? 'Cut-Off + Upper Band' : 'Ex-Below-Cutoff Est.'})
+                                </strong>
+                                {q.key === 'retail' && q.exactCutOffTimes !== null && (
+                                  <div className="mono" style={{ fontSize: 11.5, color: 'var(--ink-secondary)', marginTop: 2 }}>
+                                    Exact Retail Cut-Off Only (3a): <strong>{q.exactCutOffTimes}x</strong> ({(q.exactCutOffSharesBid || 0).toLocaleString('en-IN')} sh)
+                                  </div>
+                                )}
+                                {q.realSharesBid !== null && (
+                                  <div className="mono" style={{ fontSize: 11, color: 'var(--ink-muted)', marginTop: 1 }}>
+                                    Valid Bid: {q.realSharesBid.toLocaleString('en-IN')} sh
+                                    {realDiff > 0 ? ` (-${realDiff}x below upper band)` : ''}
+                                  </div>
+                                )}
+                              </div>
+                              <span className="mono" style={{ fontWeight: 800, fontSize: 14, color: 'var(--green)' }}>
+                                {q.realTimesSubscribed}x
+                              </span>
+                            </div>
+                          )}
+
+                          {hasDetails && (
+                            <div>
+                              <button
+                                type="button"
+                                className="collapse-toggle"
+                                onClick={() => toggleQuotaDetails(sym, q.key)}
+                              >
+                                {isExpanded ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
+                                {isExpanded
+                                  ? `Minimize ${q.key.toUpperCase()} breakdown`
+                                  : `Show ${q.key.toUpperCase()} details (${q.subCategories.length}: ${
+                                      q.key === 'qib'
+                                        ? 'FIIs, DFIs, MFs, Others'
+                                        : q.key === 'hni'
+                                        ? 'bNII >10L, sNII 2L–10L'
+                                        : 'Cut-Off vs Price Bids'
+                                    })`}
+                              </button>
+                              {isExpanded && (
+                                <div style={{ marginTop: 8 }}>
+                                  {q.subCategories.map((sub, idx) => (
+                                    <div key={idx} className="sub-row">
+                                      <span>{sub.shortLabel || sub.category}</span>
+                                      <span className="mono" style={{ textAlign: 'right' }}>
+                                        {sub.sharesBid ? `${sub.sharesBid.toLocaleString('en-IN')} sh` : ''}
+                                        {sub.timesSubscribed !== null ? ` · ${sub.timesSubscribed}x Cons.` : ''}
+                                        {sub.realTimesSubscribed !== null && sub.realTimesSubscribed !== undefined
+                                          ? ` (${sub.realTimesSubscribed}x Real)`
+                                          : ''}
+                                      </span>
+                                    </div>
+                                  ))}
+                                </div>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+
+                    {/* Total Exact NSE Real Subscription Summary Box */}
+                    {ipo.consolidatedBidding?.realBiddingSummary && (
+                      <div
+                        className={`alert ${
+                          ipo.consolidatedBidding.realBiddingSummary.available ? 'alert-info' : 'alert-warning'
+                        }`}
+                        style={{ justifyContent: 'space-between', alignItems: 'center' }}
+                      >
+                        {ipo.consolidatedBidding.realBiddingSummary.available ? (
+                          <>
+                            <div>
+                              <strong>Total Real Subscription (Exact NSE Cut-Off + Upper Band)</strong>
+                              <div className="mono" style={{ fontSize: 11.5, marginTop: 2 }}>
+                                Valid Bids: {(ipo.consolidatedBidding.realBiddingSummary.exactTotalValidBids || 0).toLocaleString('en-IN')} sh
+                                {' · '}Subtracted Below Upper Band:{' '}
+                                {(ipo.consolidatedBidding.realBiddingSummary.rejectedBelowCutoffBids || 0).toLocaleString('en-IN')} sh (
+                                {ipo.consolidatedBidding.realBiddingSummary.rejectedPctOfTotalBids}%)
+                              </div>
+                            </div>
+                            <div className="mono" style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
+                              <div style={{ fontWeight: 800, fontSize: 16 }}>
+                                {ipo.consolidatedBidding.realBiddingSummary.totalRealTimes}x Real
+                              </div>
+                              <div style={{ fontSize: 11.5, opacity: 0.85 }}>
+                                vs {ipo.consolidatedBidding.realBiddingSummary.totalConsolidatedTimes ?? ipo.consolidatedBidding.total?.timesSubscribed}x Cons.
+                              </div>
+                            </div>
+                          </>
+                        ) : (
+                          <div style={{ fontSize: 12.5 }}>
+                            <strong>Real Subscription (Cut-Off Breakdown):</strong>{' '}
+                            {ipo.consolidatedBidding.realBiddingSummary.reason}
+                          </div>
+                        )}
                       </div>
-                    ))}
+                    )}
                   </div>
 
                   {/* Official SEBI DRHP & NSE Filings */}
@@ -464,38 +615,61 @@ export default function ApplyOrNotSection({ guide, selectedDate, loading, error,
                 </div>
               </div>
 
-              {/* Section 3: Valuation at Upper Band + Listing P/E Sensitivity (±5%, ±10%, ±15%) */}
+              {/* Section 3: Valuation at Upper Band + GMP Scenario P/E Sensitivity (±5%, ±10%, ±15% of GMP) */}
               <div className="surface surface-pad">
                 <h4 className="section-heading">
-                  3. Valuation at Upper Price Band &amp; Listing P/E Sensitivity (±5%, ±10%, ±15% from GMP)
+                  3. Valuation at Upper Price Band &amp; GMP Scenario P/E Sensitivity (±5%, ±10%, ±15%)
                 </h4>
-                <div className="kpi-strip" style={{ marginBottom: 14 }}>
+                <div className="kpi-strip" style={{ marginBottom: 12 }}>
                   <div className="kpi-box">
                     <div className="kpi-label">Upper Band Price</div>
                     <div className="kpi-value mono">₹{val.upperBand ?? '—'}</div>
                     <div className="kpi-meta">MCap: {val.marketCapCr ? `₹${val.marketCapCr} Cr` : 'From RHP'}</div>
                   </div>
                   <div className="kpi-box">
-                    <div className="kpi-label">Upper-Band P/E (Pre / Post)</div>
+                    <div className="kpi-label">Upper-Band P/E Ratio</div>
                     <div className="kpi-value mono">
-                      {val.upperBandPePre ?? '—'}x / {val.upperBandPePost ?? '—'}x
+                      {val.upperBandPe ?? val.upperBandPePost ?? '—'}x
                     </div>
                     <div className="kpi-meta">
-                      EPS: Pre ₹{val.epsPre ?? '—'} · Post ₹{val.epsPost ?? '—'}
+                      {val.upperBandPeBasis || 'Post-Issue P/E'} at ₹{val.upperBand ?? '—'} cap
                     </div>
                   </div>
                   <div className="kpi-box">
                     <div className="kpi-label">Peer Average P/E</div>
                     <div className="kpi-value mono">{val.peerAvgPe ? `${val.peerAvgPe}x` : 'N/A'}</div>
-                    <div className="kpi-meta">{val.peers?.length ? `${val.peers.length - 1} listed peers` : 'No listed peers'}</div>
+                    <div className="kpi-meta">
+                      {val.fairExitPriceAtPeerPe !== null
+                        ? `Peer Parity: ₹${val.fairExitPriceAtPeerPe} (${val.fairExitGainPct >= 0 ? '+' : ''}${val.fairExitGainPct}%)`
+                        : val.peers?.length
+                        ? `${Math.max(0, val.peers.length - 1)} listed peers`
+                        : 'No listed peers'}
+                    </div>
                   </div>
                   <div className="kpi-box">
                     <div className="kpi-label">At GMP Listing P/E</div>
                     <div className="kpi-value mono" style={{ color: 'var(--brand)' }}>
                       {val.listingPeBase ? `${val.listingPeBase}x` : '—'}
                     </div>
-                    <div className="kpi-meta">At ₹{val.gmpListingPrice ?? '—'} est. listing</div>
+                    <div className="kpi-meta">
+                      At ₹{val.gmpListingPrice ?? '—'}
+                      {val.listingPeVsPeersPct !== null ? ` · ${val.listingPeVsPeersLabel}` : ''}
+                    </div>
                   </div>
+                </div>
+
+                <div
+                  className="mono"
+                  style={{
+                    fontSize: 11.5,
+                    color: 'var(--ink-secondary)',
+                    marginBottom: 10,
+                    padding: '6px 10px',
+                    background: 'var(--bg-muted)',
+                    borderRadius: 6,
+                  }}
+                >
+                  Standard P/E Formula: Scenario Listing P/E = Upper-Band P/E × (Scenario Price ÷ Upper Band Price) — keeps company earnings constant and checks valuation directly against Peer Avg P/E.
                 </div>
 
                 {val.sensitivityMatrix?.length > 0 && (
@@ -503,44 +677,147 @@ export default function ApplyOrNotSection({ guide, selectedDate, loading, error,
                     <table className="data-table">
                       <thead>
                         <tr>
-                          <th>Scenario (from GMP)</th>
+                          <th>{sensitivityMode === 'gmp' ? 'GMP Scenario' : 'Listing Price Scenario'}</th>
+                          <th>{sensitivityMode === 'gmp' ? 'Adjusted GMP' : 'Implied GMP'}</th>
                           <th>Implied Listing Price</th>
                           <th>Gain vs Upper Band</th>
-                          <th>Calculated P/E (Post-IPO EPS)</th>
-                          <th>Calculated P/E (Pre-IPO EPS)</th>
+                          <th>Calculated Listing P/E</th>
+                          <th>vs Peer Avg P/E ({val.peerAvgPe ? `${val.peerAvgPe}x` : 'N/A'})</th>
                         </tr>
                       </thead>
                       <tbody>
                         {val.sensitivityMatrix.map((row) => {
-                          const price =
-                            sensitivityMode === 'listing' ? row.impliedListingPrice : row.gmpOnlyAdjustedPrice;
-                          const pePost =
-                            sensitivityMode === 'listing' ? row.pePostEps : row.peOnGmpShift;
-                          const gain =
-                            val.upperBand && price
-                              ? (((price - val.upperBand) / val.upperBand) * 100).toFixed(2)
-                              : row.listingGainVsUpperPct;
+                          const isGmpMode = sensitivityMode === 'gmp';
+                          const price = isGmpMode ? row.gmpOnlyAdjustedPrice : row.impliedListingPrice;
+                          const impliedGmp =
+                            isGmpMode
+                              ? row.adjustedGmpInr
+                              : val.upperBand !== null && price !== null
+                              ? Number((price - val.upperBand).toFixed(2))
+                              : null;
+                          const peVal = isGmpMode
+                            ? row.peOnGmpShift ?? row.pePostEps
+                            : row.peOnListingVariance ?? row.pePostEps;
+                          const gain = isGmpMode
+                            ? row.gmpGainVsUpperPct
+                            : val.upperBand && price
+                            ? Number((((price - val.upperBand) / val.upperBand) * 100).toFixed(2))
+                            : row.listingGainVsUpperPct;
+                          const peerLabel = isGmpMode ? row.vsPeersLabelOnGmp : row.vsPeersLabelOnListing;
+                          const peerTone = isGmpMode ? row.vsPeersToneOnGmp : row.vsPeersToneOnListing;
+                          const peerBadgeClass =
+                            peerTone === 'discount'
+                              ? 'badge-green'
+                              : peerTone === 'expensive'
+                              ? 'badge-red'
+                              : 'badge-amber';
                           const isBase = row.deltaPct === 0;
+                          const scenarioLabel = isGmpMode
+                            ? row.scenario
+                            : row.deltaPct === 0
+                            ? 'Base (Est. Listing)'
+                            : `${row.deltaPct > 0 ? '+' : ''}${row.deltaPct}% Listing`;
+
                           return (
                             <tr
                               key={row.scenario}
                               style={isBase ? { background: 'var(--brand-soft)', fontWeight: 700 } : undefined}
                             >
-                              <td className="mono">{row.scenario}</td>
-                              <td className="mono">₹{price}</td>
+                              <td className="mono">{scenarioLabel}</td>
+                              <td className="mono">{impliedGmp !== null ? `₹${impliedGmp}` : '—'}</td>
+                              <td className="mono">₹{price ?? '—'}</td>
                               <td className="mono" style={{ color: Number(gain) >= 0 ? 'var(--green)' : 'var(--red)' }}>
-                                {Number(gain) >= 0 ? '+' : ''}
-                                {gain}%
+                                {gain !== null && gain !== undefined ? `${Number(gain) >= 0 ? '+' : ''}${gain}%` : '—'}
                               </td>
-                              <td className="mono">{pePost !== null ? `${pePost}x` : '—'}</td>
-                              <td className="mono">
-                                {val.epsPre && price ? `${(price / val.epsPre).toFixed(2)}x` : '—'}
+                              <td className="mono" style={{ fontWeight: 700 }}>
+                                {peVal !== null && peVal !== undefined ? `${peVal}x` : '—'}
+                              </td>
+                              <td>
+                                {peerLabel ? <span className={`badge ${peerBadgeClass} mono`}>{peerLabel}</span> : '—'}
                               </td>
                             </tr>
                           );
                         })}
                       </tbody>
                     </table>
+                  </div>
+                )}
+
+                {/* Quick Exit Target Premium -> P/E vs Peers Check (e.g. +20% listing) */}
+                {val.upperBand > 0 && (
+                  <div
+                    style={{
+                      marginTop: 14,
+                      padding: '12px 14px',
+                      borderRadius: 10,
+                      border: '1px solid var(--border)',
+                      background: 'var(--bg-muted)',
+                      display: 'flex',
+                      flexWrap: 'wrap',
+                      justifyContent: 'space-between',
+                      alignItems: 'center',
+                      gap: 12,
+                    }}
+                  >
+                    {(() => {
+                      const sym = ipo.summary.symbol;
+                      const exitPct = customExitPctMap[sym] ?? 20;
+                      const numericExitPct = Number.isFinite(Number(exitPct)) ? Number(exitPct) : 20;
+                      const exitPrice = Number((val.upperBand * (1 + numericExitPct / 100)).toFixed(2));
+                      const upperPe = val.upperBandPe ?? val.upperBandPePost ?? null;
+                      const exitPe = upperPe ? Number(((upperPe * exitPrice) / val.upperBand).toFixed(2)) : null;
+                      const diffVsPeers =
+                        exitPe !== null && val.peerAvgPe
+                          ? Number((((exitPe - val.peerAvgPe) / val.peerAvgPe) * 100).toFixed(2))
+                          : null;
+                      const isExpensive = diffVsPeers !== null && diffVsPeers > 5;
+                      const isDiscount = diffVsPeers !== null && diffVsPeers < -5;
+
+                      return (
+                        <>
+                          <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8 }}>
+                            <strong style={{ fontSize: 13 }}>Exit Target P/E Check:</strong>
+                            {[10, 20, 35, 50].map((preset) => (
+                              <button
+                                key={preset}
+                                type="button"
+                                className={`chip mono ${numericExitPct === preset ? 'active' : ''}`}
+                                style={{ padding: '4px 10px', fontSize: 12 }}
+                                onClick={() => setCustomExitPctMap((p) => ({ ...p, [sym]: preset }))}
+                              >
+                                +{preset}%
+                              </button>
+                            ))}
+                            <label className="mono" style={{ fontSize: 12, color: 'var(--ink-secondary)' }}>
+                              Custom %:
+                            </label>
+                            <input
+                              type="number"
+                              className="input mono"
+                              style={{ width: 76, padding: '4px 8px', fontSize: 12.5 }}
+                              value={exitPct}
+                              onChange={(e) => setCustomExitPctMap((p) => ({ ...p, [sym]: e.target.value }))}
+                            />
+                          </div>
+                          <div className="mono" style={{ fontSize: 13 }}>
+                            At <strong>{numericExitPct >= 0 ? `+${numericExitPct}%` : `${numericExitPct}%`}</strong> (
+                            <strong>₹{exitPrice}</strong>):{' '}
+                            <strong style={{ color: 'var(--brand)' }}>
+                              P/E {exitPe !== null ? `${exitPe}x` : '—'}
+                            </strong>
+                            {diffVsPeers !== null && (
+                              <span
+                                className={`badge ${isExpensive ? 'badge-red' : isDiscount ? 'badge-green' : 'badge-amber'}`}
+                                style={{ marginLeft: 8 }}
+                              >
+                                {diffVsPeers >= 0 ? `+${diffVsPeers}%` : `${diffVsPeers}%`} vs Peers (
+                                {isExpensive ? 'Expensive — consider exit' : isDiscount ? 'Still at discount' : 'Fair vs peers'})
+                              </span>
+                            )}
+                          </div>
+                        </>
+                      );
+                    })()}
                   </div>
                 )}
               </div>
