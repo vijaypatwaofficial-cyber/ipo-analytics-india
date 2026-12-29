@@ -156,7 +156,7 @@ export default function LiveIpoExplorer({
                     style={{ border: 'none', background: 'none', color: 'inherit', fontWeight: 700, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 4 }}
                     onClick={() => toggleSort('retail')}
                   >
-                    RETAIL QUOTA <ArrowUpDown size={12} />
+                    QUOTA SPLIT (% ISSUE) <ArrowUpDown size={12} />
                   </button>
                 </th>
                 <th>
@@ -192,6 +192,7 @@ export default function LiveIpoExplorer({
                 const statusChar = ipo.status === 'Open' ? 'O' : ipo.status === 'Closed' ? 'C' : 'U';
                 const circleClass =
                   ipo.status === 'Open' ? 'circle-open' : ipo.status === 'Closed' ? 'circle-closed' : 'circle-upcoming';
+                const hasQibRedFlag = ipo.qibQuotaPct !== null && ipo.qibQuotaPct !== undefined && ipo.qibQuotaPct < 50;
                 return (
                   <tr key={ipo.symbol} className={rowClass}>
                     <td>
@@ -204,6 +205,11 @@ export default function LiveIpoExplorer({
                           {statusChar}
                         </span>
                         {ipo.isAllotted && <span className="pill-allotted">ALLOTTED</span>}
+                        {hasQibRedFlag && (
+                          <span className="badge badge-red mono" style={{ fontSize: 10.5, padding: '2px 6px' }}>
+                            🚩 QIB {ipo.qibQuotaPct}%
+                          </span>
+                        )}
                       </div>
                       <div className="mono" style={{ fontSize: 11.5, color: 'var(--ink-muted)', marginTop: 2 }}>
                         {ipo.symbol} {ipo.ipoSizeText ? `· ${ipo.ipoSizeText}` : ''}
@@ -212,17 +218,35 @@ export default function LiveIpoExplorer({
                     <td>{renderFires(ipo.fireRating)}</td>
                     <td className="mono">
                       {ipo.retailQuotaPct !== null && ipo.retailQuotaPct !== undefined ? (
-                        <div>
-                          <span className={`badge ${ipo.retailQuotaPct >= 30 ? 'badge-green' : 'badge-amber'}`}>
-                            {ipo.retailQuotaPct}% Retail
-                          </span>
-                          <div style={{ fontSize: 11, color: 'var(--ink-muted)', marginTop: 2 }}>
-                            {ipo.retailQuotaPct >= 30 && ipo.retailQuotaPct <= 40
-                              ? 'Reg 6(1)'
-                              : ipo.retailQuotaPct <= 12
-                              ? 'Reg 6(2)'
-                              : 'DRHP Split'}
+                        <div style={{ display: 'grid', gap: 3 }}>
+                          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
+                            {ipo.qibQuotaPct !== null && ipo.qibQuotaPct !== undefined && (
+                              <span
+                                className={`badge ${hasQibRedFlag ? 'badge-red' : 'badge-slate'}`}
+                                style={{ fontSize: 11, padding: '2px 6px' }}
+                                title={hasQibRedFlag ? 'Red Flag: QIB reservation is below 50%' : 'QIB reservation %'}
+                              >
+                                {hasQibRedFlag ? `🚩 QIB ${ipo.qibQuotaPct}%` : `QIB ${ipo.qibQuotaPct}%`}
+                              </span>
+                            )}
+                            {ipo.hniQuotaPct !== null && ipo.hniQuotaPct !== undefined && (
+                              <span className="badge badge-slate" style={{ fontSize: 11, padding: '2px 6px' }}>
+                                HNI {ipo.hniQuotaPct}%
+                              </span>
+                            )}
+                            <span
+                              className={`badge ${ipo.retailQuotaPct >= 30 ? 'badge-green' : 'badge-amber'}`}
+                              style={{ fontSize: 11, padding: '2px 6px' }}
+                            >
+                              Retail {ipo.retailQuotaPct}%
+                            </span>
                           </div>
+                          {(ipo.employeeQuotaPct || ipo.marketMakerQuotaPct) && (
+                            <div style={{ fontSize: 10.5, color: 'var(--ink-muted)' }}>
+                              {ipo.employeeQuotaPct ? `Emp ${ipo.employeeQuotaPct}% ` : ''}
+                              {ipo.marketMakerQuotaPct ? `MM ${ipo.marketMakerQuotaPct}%` : ''}
+                            </div>
+                          )}
                         </div>
                       ) : (
                         <span style={{ color: 'var(--ink-muted)' }}>Inspect</span>
@@ -329,15 +353,41 @@ export default function LiveIpoExplorer({
                     <FileText size={16} /> DRHP Quota Split &amp; SEBI Offer Document
                   </h3>
                   <div className="kpi-strip" style={{ marginBottom: 12 }}>
-                    <div className="kpi-box">
-                      <div className="kpi-label">Retail Portion</div>
-                      <div className="kpi-value mono" style={{ color: 'var(--green)' }}>
-                        {selectedIpoDetail.quotaAllocation?.retailQuotaPct !== null &&
-                        selectedIpoDetail.quotaAllocation?.retailQuotaPct !== undefined
-                          ? `${selectedIpoDetail.quotaAllocation.retailQuotaPct}%`
+                    <div
+                      className="kpi-box"
+                      style={
+                        selectedIpoDetail.quotaAllocation?.qibRedFlag
+                          ? { background: 'var(--red-bg)', border: '1.5px solid var(--red)' }
+                          : undefined
+                      }
+                    >
+                      <div
+                        className="kpi-label"
+                        style={selectedIpoDetail.quotaAllocation?.qibRedFlag ? { color: 'var(--red)' } : undefined}
+                      >
+                        QIB Portion {selectedIpoDetail.quotaAllocation?.qibRedFlag ? '· RED FLAG' : ''}
+                      </div>
+                      <div
+                        className="kpi-value mono"
+                        style={selectedIpoDetail.quotaAllocation?.qibRedFlag ? { color: 'var(--red)' } : undefined}
+                      >
+                        {selectedIpoDetail.quotaAllocation?.qibQuotaPct !== null &&
+                        selectedIpoDetail.quotaAllocation?.qibQuotaPct !== undefined
+                          ? `${selectedIpoDetail.quotaAllocation.qibQuotaPct}%`
                           : '—'}
                       </div>
-                      <div className="kpi-meta">{selectedIpoDetail.quotaAllocation?.sebiTrackLabel || 'DRHP Reservation'}</div>
+                      <div
+                        className="kpi-meta"
+                        style={
+                          selectedIpoDetail.quotaAllocation?.qibRedFlag
+                            ? { color: 'var(--red)', fontWeight: 600 }
+                            : undefined
+                        }
+                      >
+                        {selectedIpoDetail.quotaAllocation?.qibRedFlag
+                          ? '🚩 Red Flag: QIB <50% of issue'
+                          : 'Incl. Anchor allocation'}
+                      </div>
                     </div>
                     <div className="kpi-box">
                       <div className="kpi-label">HNI / NII Portion</div>
@@ -350,16 +400,62 @@ export default function LiveIpoExplorer({
                       <div className="kpi-meta">bNII (&gt;10L) &amp; sNII (2L–10L)</div>
                     </div>
                     <div className="kpi-box">
-                      <div className="kpi-label">QIB Portion</div>
-                      <div className="kpi-value mono">
-                        {selectedIpoDetail.quotaAllocation?.qibQuotaPct !== null &&
-                        selectedIpoDetail.quotaAllocation?.qibQuotaPct !== undefined
-                          ? `${selectedIpoDetail.quotaAllocation.qibQuotaPct}%`
+                      <div className="kpi-label">Retail Portion</div>
+                      <div className="kpi-value mono" style={{ color: 'var(--green)' }}>
+                        {selectedIpoDetail.quotaAllocation?.retailQuotaPct !== null &&
+                        selectedIpoDetail.quotaAllocation?.retailQuotaPct !== undefined
+                          ? `${selectedIpoDetail.quotaAllocation.retailQuotaPct}%`
                           : '—'}
                       </div>
-                      <div className="kpi-meta">Incl. Anchor allocation</div>
+                      <div className="kpi-meta">{selectedIpoDetail.quotaAllocation?.sebiTrackLabel || 'DRHP Reservation'}</div>
                     </div>
+                    {(selectedIpoDetail.quotaAllocation?.employeeQuotaPct ||
+                      selectedIpoDetail.quotaAllocation?.marketMakerQuotaPct) && (
+                      <div className="kpi-box">
+                        <div className="kpi-label">
+                          {selectedIpoDetail.quotaAllocation?.marketMakerQuotaPct ? 'Market Maker' : 'Employee'}
+                        </div>
+                        <div className="kpi-value mono">
+                          {selectedIpoDetail.quotaAllocation?.marketMakerQuotaPct ??
+                            selectedIpoDetail.quotaAllocation?.employeeQuotaPct}
+                          %
+                        </div>
+                        <div className="kpi-meta">% of Total Issue</div>
+                      </div>
+                    )}
                   </div>
+                  {selectedIpoDetail.quotaAllocation?.categories?.length > 0 && (
+                    <div
+                      style={{
+                        marginBottom: 12,
+                        padding: '8px 10px',
+                        borderRadius: 8,
+                        border: '1px solid var(--border)',
+                        background: 'var(--bg-muted)',
+                        display: 'flex',
+                        flexWrap: 'wrap',
+                        gap: 6,
+                        fontSize: 11.5,
+                      }}
+                    >
+                      <strong style={{ color: 'var(--ink-secondary)' }}>All Categories (% Issue):</strong>
+                      {selectedIpoDetail.quotaAllocation.categories.map((cat, idx) => {
+                        const isQibRow = /^QIB$/i.test(cat.category);
+                        const pct = cat.netIssuePct ?? cat.totalIssuePct;
+                        const isRedQib = isQibRow && pct !== null && pct < 50;
+                        return (
+                          <span
+                            key={idx}
+                            className={`badge ${isRedQib ? 'badge-red' : 'badge-slate'} mono`}
+                            style={cat.isSubRow ? { opacity: 0.82, fontSize: 10.5 } : { fontWeight: 700 }}
+                          >
+                            {cat.isSubRow ? `↳ ${cat.category}` : cat.category}: {pct !== null ? `${pct}%` : '—'}
+                            {isRedQib ? ' 🚩' : ''}
+                          </span>
+                        );
+                      })}
+                    </div>
+                  )}
                   <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
                     {selectedIpoDetail.sebiDrhp?.primaryFiling?.pdfUrl && (
                       <a

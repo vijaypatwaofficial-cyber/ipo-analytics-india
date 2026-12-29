@@ -120,10 +120,44 @@ export function computeValuationAndVerdict({ nseDetail, igDetail, gmpData, sebiD
   const anchor = igDetail?.anchorBook || {};
   const fireRating = igDetail?.fireRating ?? 0;
 
+  const totalQuotaShares = quotas.reduce((s, q) => s + (q.sharesOffered || 0), 0);
+  const qibPct =
+    igDetail?.reservation?.qibPct ??
+    (totalQuotaShares > 0 && qibQuota?.sharesOffered
+      ? Number(((qibQuota.sharesOffered / totalQuotaShares) * 100).toFixed(2))
+      : null);
+  const qibRedFlag = qibPct !== null && qibPct < 50;
+  const severeQibTrap = qibPct !== null && qibPct < 20;
+
   let score = 40;
   const signals = [];
 
-  if (qibTimes >= 5) {
+  if (qibRedFlag) {
+    if (severeQibTrap) {
+      score -= 22;
+      signals.push({
+        factor: 'QIB Reservation Red Flag (<50%)',
+        status: 'negative',
+        detail: `RED FLAG: QIB quota is only ${qibPct}% of net issue (< 50% norm) — high QIB subscription (${qibTimes}x) reflects a tiny QIB pool while Retail/HNI absorb the bulk!`,
+      });
+    } else {
+      score -= 4;
+      signals.push({
+        factor: 'QIB Reservation Red Flag (<50%)',
+        status: 'negative',
+        detail: `RED FLAG: QIB quota is ${qibPct}% of net issue (below 50% threshold — check Market Maker / lot rounding split).`,
+      });
+    }
+  }
+
+  if (severeQibTrap) {
+    if (qibTimes > 0) score += 2;
+    signals.push({
+      factor: 'QIB Demand',
+      status: 'warning',
+      detail: `${qibTimes}x QIB on only ${qibPct}% reservation — treat multiple cautiously`,
+    });
+  } else if (qibTimes >= 5) {
     score += 18;
     signals.push({ factor: 'QIB Demand', status: 'positive', detail: `Strong QIB subscription at ${qibTimes}x` });
   } else if (qibTimes >= 1) {
@@ -206,6 +240,8 @@ export function computeValuationAndVerdict({ nseDetail, igDetail, gmpData, sebiD
     upperBand,
     lowerBand,
     marketCapCr,
+    qibPct,
+    qibRedFlag,
     upperBandPe,
     upperBandPeBasis,
     upperBandPePre,

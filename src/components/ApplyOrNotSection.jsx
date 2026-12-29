@@ -214,6 +214,14 @@ export default function ApplyOrNotSection({ guide, selectedDate, loading, error,
                     <span className={`badge ${ipo.summary.status === 'Open' ? 'badge-green' : 'badge-slate'}`}>
                       {ipo.summary.status}
                     </span>
+                    {quota.qibQuotaPct !== null && quota.qibQuotaPct !== undefined && (
+                      <span className={`badge ${quota.qibQuotaPct < 50 ? 'badge-red' : 'badge-slate'} mono`}>
+                        {quota.qibQuotaPct < 50 ? `🚩 RED FLAG: ${quota.qibQuotaPct}% QIB (<50%)` : `${quota.qibQuotaPct}% QIB`}
+                      </span>
+                    )}
+                    {quota.hniQuotaPct !== null && quota.hniQuotaPct !== undefined && (
+                      <span className="badge badge-slate mono">{quota.hniQuotaPct}% HNI</span>
+                    )}
                     {quota.retailQuotaPct !== null && quota.retailQuotaPct !== undefined && (
                       <span className={`badge ${quota.retailQuotaPct >= 30 ? 'badge-green' : 'badge-amber'} mono`}>
                         {quota.retailQuotaPct}% Retail ({quota.retailQuotaPct >= 30 ? 'Reg 6(1)' : quota.retailQuotaPct <= 12 ? 'Reg 6(2)' : 'DRHP'})
@@ -244,20 +252,55 @@ export default function ApplyOrNotSection({ guide, selectedDate, loading, error,
                 </div>
               </div>
 
-              {/* DRHP Quota Breakdown Strip */}
-              <div className="kpi-strip" style={{ marginBottom: 16 }}>
-                <div className="kpi-box">
-                  <div className="kpi-label">Retail Quota (DRHP)</div>
-                  <div className="kpi-value mono" style={{ color: 'var(--green)' }}>
-                    {quota.retailQuotaPct !== null && quota.retailQuotaPct !== undefined ? `${quota.retailQuotaPct}%` : '—'}
+              {/* DRHP Quota Breakdown Strip (% of Issue Size for All Categories + QIB <50% Red Flag) */}
+              <div className="kpi-strip" style={{ marginBottom: 12 }}>
+                <div
+                  className="kpi-box"
+                  style={
+                    quota.qibQuotaPct !== null && quota.qibQuotaPct !== undefined && quota.qibQuotaPct < 50
+                      ? { background: 'var(--red-bg)', border: '1.5px solid var(--red)' }
+                      : undefined
+                  }
+                >
+                  <div
+                    className="kpi-label"
+                    style={
+                      quota.qibQuotaPct !== null && quota.qibQuotaPct !== undefined && quota.qibQuotaPct < 50
+                        ? { color: 'var(--red)' }
+                        : undefined
+                    }
+                  >
+                    QIB Quota (% of Issue){' '}
+                    {quota.qibQuotaPct !== null && quota.qibQuotaPct !== undefined && quota.qibQuotaPct < 50 ? '· RED FLAG' : ''}
                   </div>
-                  <div className="kpi-meta">
-                    {quota.sebiTrackLabel || 'Of Net Issue'}
-                    {quota.retailShares ? ` · ${quota.retailShares.toLocaleString('en-IN')} sh` : ''}
+                  <div
+                    className="kpi-value mono"
+                    style={{
+                      color:
+                        quota.qibQuotaPct !== null && quota.qibQuotaPct !== undefined && quota.qibQuotaPct < 50
+                          ? 'var(--red)'
+                          : 'var(--ink-primary)',
+                    }}
+                  >
+                    {quota.qibQuotaPct !== null && quota.qibQuotaPct !== undefined ? `${quota.qibQuotaPct}%` : '—'}
+                  </div>
+                  <div
+                    className="kpi-meta"
+                    style={
+                      quota.qibQuotaPct !== null && quota.qibQuotaPct !== undefined && quota.qibQuotaPct < 50
+                        ? { color: 'var(--red)', fontWeight: 600 }
+                        : undefined
+                    }
+                  >
+                    {quota.qibQuotaPct !== null && quota.qibQuotaPct !== undefined && quota.qibQuotaPct < 50
+                      ? `🚩 <50% QIB Alert (${(quota.qibShares || 0).toLocaleString('en-IN')} sh)`
+                      : quota.qibShares
+                      ? `${quota.qibShares.toLocaleString('en-IN')} sh (Incl. Anchor)`
+                      : 'Incl. Anchor Book'}
                   </div>
                 </div>
                 <div className="kpi-box">
-                  <div className="kpi-label">HNI / NII Quota</div>
+                  <div className="kpi-label">HNI / NII Quota (% of Issue)</div>
                   <div className="kpi-value mono">
                     {quota.hniQuotaPct !== null && quota.hniQuotaPct !== undefined ? `${quota.hniQuotaPct}%` : '—'}
                   </div>
@@ -266,14 +309,33 @@ export default function ApplyOrNotSection({ guide, selectedDate, loading, error,
                   </div>
                 </div>
                 <div className="kpi-box">
-                  <div className="kpi-label">QIB Quota</div>
-                  <div className="kpi-value mono">
-                    {quota.qibQuotaPct !== null && quota.qibQuotaPct !== undefined ? `${quota.qibQuotaPct}%` : '—'}
+                  <div className="kpi-label">Retail Quota (% of Issue)</div>
+                  <div className="kpi-value mono" style={{ color: 'var(--green)' }}>
+                    {quota.retailQuotaPct !== null && quota.retailQuotaPct !== undefined ? `${quota.retailQuotaPct}%` : '—'}
                   </div>
                   <div className="kpi-meta">
-                    {quota.qibShares ? `${quota.qibShares.toLocaleString('en-IN')} shares` : 'Incl. Anchor Book'}
+                    {quota.sebiTrackLabel || 'Of Net Issue'}
+                    {quota.retailShares ? ` · ${quota.retailShares.toLocaleString('en-IN')} sh` : ''}
                   </div>
                 </div>
+                {(quota.employeeQuotaPct !== null && quota.employeeQuotaPct !== undefined) ||
+                (quota.marketMakerQuotaPct !== null && quota.marketMakerQuotaPct !== undefined) ? (
+                  <div className="kpi-box">
+                    <div className="kpi-label">
+                      {quota.marketMakerQuotaPct !== null && quota.marketMakerQuotaPct !== undefined
+                        ? 'Market Maker (% Total)'
+                        : 'Employee (% Total)'}
+                    </div>
+                    <div className="kpi-value mono">
+                      {quota.marketMakerQuotaPct !== null && quota.marketMakerQuotaPct !== undefined
+                        ? `${quota.marketMakerQuotaPct}%`
+                        : `${quota.employeeQuotaPct}%`}
+                    </div>
+                    <div className="kpi-meta">
+                      {(quota.marketMakerShares || quota.employeeShares || 0).toLocaleString('en-IN')} shares reserved
+                    </div>
+                  </div>
+                ) : null}
                 <div className="kpi-box">
                   <div className="kpi-label">Total Subscription (Cons. / Real)</div>
                   <div className="kpi-value mono" style={{ color: 'var(--brand)' }}>
@@ -293,6 +355,51 @@ export default function ApplyOrNotSection({ guide, selectedDate, loading, error,
                   </div>
                 </div>
               </div>
+
+              {/* All Issue Categories Reservation Pill Strip */}
+              {quota.categories?.length > 0 && (
+                <div
+                  style={{
+                    marginBottom: 14,
+                    padding: '8px 12px',
+                    borderRadius: 8,
+                    border: '1px solid var(--border)',
+                    background: 'var(--bg-muted)',
+                    display: 'flex',
+                    flexWrap: 'wrap',
+                    alignItems: 'center',
+                    gap: 8,
+                    fontSize: 12,
+                  }}
+                >
+                  <strong style={{ color: 'var(--ink-secondary)' }}>Issue Size Split (All Categories):</strong>
+                  {quota.categories.map((cat, idx) => {
+                    const isQibRow = /^QIB$/i.test(cat.category);
+                    const pct = cat.netIssuePct ?? cat.totalIssuePct;
+                    const isRedQib = isQibRow && pct !== null && pct < 50;
+                    return (
+                      <span
+                        key={idx}
+                        className={`badge ${isRedQib ? 'badge-red' : cat.isSubRow ? 'badge-slate' : 'badge-slate'} mono`}
+                        style={cat.isSubRow ? { opacity: 0.85, fontSize: 11 } : { fontWeight: 700 }}
+                      >
+                        {cat.isSubRow ? `↳ ${cat.category}` : cat.category}:{' '}
+                        {cat.netIssuePct !== null && cat.netIssuePct !== undefined
+                          ? `${cat.netIssuePct}% Net`
+                          : ''}
+                        {cat.totalIssuePct !== null &&
+                        cat.totalIssuePct !== undefined &&
+                        cat.totalIssuePct !== cat.netIssuePct
+                          ? `${cat.netIssuePct !== null ? ' / ' : ''}${cat.totalIssuePct}% Total`
+                          : cat.netIssuePct === null && cat.totalIssuePct !== null
+                          ? `${cat.totalIssuePct}%`
+                          : ''}
+                        {isRedQib ? ' 🚩' : ''}
+                      </span>
+                    );
+                  })}
+                </div>
+              )}
 
               {/* Decision Signals */}
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 10, marginBottom: 20 }}>
@@ -353,10 +460,32 @@ export default function ApplyOrNotSection({ guide, selectedDate, loading, error,
                         q.timesSubscribed !== null && q.realTimesSubscribed !== null
                           ? Number((q.timesSubscribed - q.realTimesSubscribed).toFixed(2))
                           : 0;
+                      const quotaPctBadge =
+                        q.key === 'qib'
+                          ? quota.qibQuotaPct
+                          : q.key === 'hni'
+                          ? quota.hniQuotaPct
+                          : quota.retailQuotaPct;
+                      const isRedQibCard =
+                        q.key === 'qib' && quotaPctBadge !== null && quotaPctBadge !== undefined && quotaPctBadge < 50;
                       return (
-                        <div key={q.key} className="quota-card">
+                        <div
+                          key={q.key}
+                          className="quota-card"
+                          style={isRedQibCard ? { borderColor: 'var(--red)', background: 'var(--red-bg)' } : undefined}
+                        >
                           <div className="quota-head">
-                            <span style={{ fontWeight: 600, fontSize: 13.5 }}>{q.label}</span>
+                            <span style={{ fontWeight: 600, fontSize: 13.5 }}>
+                              {q.label}
+                              {quotaPctBadge !== null && quotaPctBadge !== undefined && (
+                                <span
+                                  className={`badge ${isRedQibCard ? 'badge-red' : 'badge-slate'} mono`}
+                                  style={{ marginLeft: 8, fontSize: 11, padding: '2px 7px' }}
+                                >
+                                  {quotaPctBadge}% of issue{isRedQibCard ? ' 🚩 RED FLAG' : ''}
+                                </span>
+                              )}
+                            </span>
                             <span className="mono" style={{ fontWeight: 700, color: 'var(--brand)' }}>
                               {q.timesSubscribed !== null ? `${q.timesSubscribed}x` : '0.00x'}
                               <span style={{ fontSize: 11, fontWeight: 500, color: 'var(--ink-muted)', marginLeft: 5 }}>

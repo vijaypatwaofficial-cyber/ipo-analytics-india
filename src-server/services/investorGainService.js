@@ -313,12 +313,20 @@ export async function fetchInvestorGainDetail(detailUrl) {
     const reservation = {
       qibShares: null,
       qibPct: null,
+      qibTotalIssuePct: null,
       hniShares: null,
       hniPct: null,
+      hniTotalIssuePct: null,
       retailShares: null,
       retailPct: null,
       retailTotalIssuePct: null,
+      employeeShares: null,
+      employeePct: null,
+      marketMakerShares: null,
+      marketMakerPct: null,
+      qibRedFlag: false,
       sebiTrackLabel: null,
+      categories: [],
     };
 
     let finalSubscription = null;
@@ -332,10 +340,11 @@ export async function fetchInvestorGainDetail(detailUrl) {
         .get();
       const hdrJoin = headers.join(' | ');
 
-      if (/Investor Category/i.test(hdrJoin) && /Shares/i.test(hdrJoin) && reservation.retailPct === null) {
-        const hasNetCol = headers.some((h) => /Net Issue/i.test(h));
-        const pctColIdx = hasNetCol ? 2 : 2;
-        const totalPctColIdx = hasNetCol ? 3 : 2;
+      if (/Investor Category/i.test(hdrJoin) && /Shares/i.test(hdrJoin) && reservation.categories.length === 0) {
+        const netColIdx = headers.findIndex((h) => /% of Net Issue/i.test(h));
+        const totalColIdx = headers.findIndex((h) => /% of Total Issue/i.test(h));
+        const fallbackPctIdx = headers.findIndex((h) => /%/i.test(h));
+
         $(tbl)
           .find('tr')
           .slice(1)
@@ -344,22 +353,57 @@ export async function fetchInvestorGainDetail(detailUrl) {
               .find('td, th')
               .map((___, x) => $(x).text().replace(/\s+/g, ' ').trim())
               .get();
-            if (c.length < 3) return;
-            const cat = c[0];
-            const shares = parseNumber(c[1]);
-            const pctVal = parseNumber(c[pctColIdx]);
-            const totalPctVal = parseNumber(c[totalPctColIdx]);
+            if (c.length < 2) return;
+            const rawCat = c[0];
+            if (!rawCat || /Preferential Reservations|Firm Reservations/i.test(rawCat)) return;
 
-            if (/^QIB$/i.test(cat)) {
+            const isSubRow = /^[−\-–]/.test(rawCat);
+            const cleanCat = rawCat.replace(/^[−\-–\s]+/, '').trim();
+            const shares = parseNumber(c[1]);
+            const netPct =
+              netColIdx >= 0
+                ? parseNumber(c[netColIdx])
+                : totalColIdx >= 0
+                ? parseNumber(c[totalColIdx])
+                : fallbackPctIdx >= 0
+                ? parseNumber(c[fallbackPctIdx])
+                : null;
+            const totalPct =
+              totalColIdx >= 0
+                ? parseNumber(c[totalColIdx])
+                : netPct;
+            const maxAllotteesColIdx = headers.findIndex((h) => /Max Allottees/i.test(h));
+            const maxAllottees = maxAllotteesColIdx >= 0 ? c[maxAllotteesColIdx] || null : null;
+
+            if (!/^Total$/i.test(cleanCat)) {
+              reservation.categories.push({
+                category: cleanCat,
+                isSubRow,
+                shares,
+                netIssuePct: netPct,
+                totalIssuePct: totalPct ?? netPct,
+                maxAllottees: maxAllottees && maxAllottees !== 'NA' ? maxAllottees : null,
+              });
+            }
+
+            if (/^QIB$/i.test(cleanCat)) {
               reservation.qibShares = shares;
-              reservation.qibPct = pctVal;
-            } else if (/NII\s*\(HNI\)/i.test(cat)) {
+              reservation.qibPct = netPct ?? totalPct;
+              reservation.qibTotalIssuePct = totalPct ?? netPct;
+            } else if (/^NII\s*\(HNI\)$/i.test(cleanCat)) {
               reservation.hniShares = shares;
-              reservation.hniPct = pctVal;
-            } else if (/^Retail|^RII/i.test(cat)) {
+              reservation.hniPct = netPct ?? totalPct;
+              reservation.hniTotalIssuePct = totalPct ?? netPct;
+            } else if (/^Retail|^RII/i.test(cleanCat)) {
               reservation.retailShares = shares;
-              reservation.retailPct = pctVal;
-              reservation.retailTotalIssuePct = totalPctVal ?? pctVal;
+              reservation.retailPct = netPct ?? totalPct;
+              reservation.retailTotalIssuePct = totalPct ?? netPct;
+            } else if (/Employee/i.test(cleanCat)) {
+              reservation.employeeShares = shares;
+              reservation.employeePct = totalPct ?? netPct;
+            } else if (/Market Maker/i.test(cleanCat)) {
+              reservation.marketMakerShares = shares;
+              reservation.marketMakerPct = totalPct ?? netPct;
             }
           });
       } else if (/Day/i.test(hdrJoin) && /QIB/i.test(hdrJoin) && (/RII/i.test(hdrJoin) || /Retail/i.test(hdrJoin))) {
@@ -461,13 +505,15 @@ export async function fetchInvestorGainDetail(detailUrl) {
       }
     });
 
+    if (reservation.qibPct !== null) {
+      reservation.qibRedFlag = reservation.qibPct < 50;
+    }
+
     if (reservation.retailPct !== null) {
       if (reservation.retailPct >= 30 && reservation.retailPct <= 40) {
         reservation.sebiTrackLabel = `${reservation.retailPct}% Retail (SEBI Reg 6(1))`;
       } else if (reservation.retailPct >= 8 && reservation.retailPct <= 12) {
         reservation.sebiTrackLabel = `${reservation.retailPct}% Retail (SEBI Reg 6(2))`;
-      } else if (reservation.retailPct >= 13 && reservation.retailPct <= 17) {
-        reservation.sebiTrackLabel = `${reservation.retailPct}% Retail Quota`;
       } else {
         reservation.sebiTrackLabel = `${reservation.retailPct}% Retail Quota`;
       }
